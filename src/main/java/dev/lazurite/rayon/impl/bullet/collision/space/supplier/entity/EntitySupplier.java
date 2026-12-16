@@ -6,7 +6,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.vehicle.Boat;
-import net.minecraft.world.entity.vehicle.Minecart;
+import net.minecraft.world.entity.vehicle.AbstractMinecart;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.AABB;
 
@@ -24,13 +24,13 @@ public interface EntitySupplier {
                         // Entity can be a Boat, Minecart, or any LivingEntity so long as it is not a player in spectator mode.
                         (
                             entity instanceof Boat ||
-                            entity instanceof Minecart ||
+                            entity instanceof AbstractMinecart ||
                             (
                                 entity instanceof LivingEntity &&
                                 !(entity instanceof Player player && this.getGameType(player) == GameType.SPECTATOR)
                             )
                         )
-                        && !EntityPhysicsElement.is(entity));
+                        && entity.isAlive() && !EntityPhysicsElement.is(entity));
     }
 
     GameType getGameType(Player player);

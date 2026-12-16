@@ -57,6 +57,7 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
     private Set<BlockPos> previousBlockUpdates = new HashSet<>();
     private final Set<SectionPos> changedSections = new HashSet<>();
     private final BlockRecovery blockRecovery = new BlockRecovery();
+    private final EntityCollisionGenerator entityCollisions = new EntityCollisionGenerator();
     private PhysicsGhostObject supportProbe;
     private volatile boolean stepping;
     private volatile boolean closed;
@@ -206,7 +207,7 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
         previousBlockUpdates = new HashSet<>();
         changedSections.clear();
         chunkCache.refreshAll(recoveryBodies);
-        EntityCollisionGenerator.step(this);
+        var entitySnapshot = entityCollisions.capture(this, bodies);
         useCurrentFrame.run();
         stepping = true;
         thread.execute(() -> {
@@ -214,8 +215,10 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
                 if (!closed) {
                     TerrainGenerator.step(this);
                     blockRecovery.resolve(this, updates, recoveryBodies);
+                    entityCollisions.prepare(this, entitySnapshot);
                 }
                 for (int index = 0; index < SUBSTEPS && !closed; index++) {
+                    entityCollisions.advance(this, index, SUBSTEPS);
                     distributeEvents();
                     PhysicsSpaceEvents.STEP.dispatch(listener -> listener.onStep(this));
                     update(getAccuracy());

@@ -82,7 +82,8 @@ public final class ServerEventHandler {
     }
 
     private static void onStartTracking(PlayerEvent.StartTracking event) {
-        if (event.getEntity() instanceof ServerPlayer player && EntityPhysicsElement.is(event.getTarget())) {
+        if (event.getEntity() instanceof ServerPlayer player && !player.isFakePlayer()
+                && player.connection != null && EntityPhysicsElement.is(event.getTarget())) {
             TRACKERS.computeIfAbsent(event.getTarget(), key -> new Tracking()).watchers.put(player, true);
         }
     }

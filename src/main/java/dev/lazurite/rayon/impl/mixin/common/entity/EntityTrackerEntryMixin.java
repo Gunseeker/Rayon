@@ -24,7 +24,8 @@ public abstract class EntityTrackerEntryMixin {
     private void rayon$sendMotionForVanillaPeers(ServerPlayerConnection connection, Packet<?> packet) {
         boolean motion = packet instanceof ClientboundMoveEntityPacket || packet instanceof ClientboundTeleportEntityPacket
                 || packet instanceof ClientboundSetEntityMotionPacket;
-        if (motion && Rayon.isSimulated(entity) && connection.getPlayer().connection.hasChannel(EntityNetworking.Movement.TYPE)) {
+        if (motion && !connection.getPlayer().isFakePlayer() && Rayon.isSimulated(entity)
+                && connection.getPlayer().connection.hasChannel(EntityNetworking.Movement.TYPE)) {
             return;
         }
         connection.send(packet);
