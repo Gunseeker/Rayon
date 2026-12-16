@@ -3,7 +3,6 @@ package dev.lazurite.rayon.impl;
 import dev.lazurite.rayon.api.EntityPhysicsElement;
 import dev.lazurite.rayon.api.event.collision.PhysicsSpaceEvents;
 import dev.lazurite.rayon.impl.bullet.collision.space.generator.PressureGenerator;
-import dev.lazurite.rayon.impl.bullet.collision.space.generator.TerrainGenerator;
 import dev.lazurite.rayon.impl.bullet.natives.NativeLoader;
 import dev.lazurite.rayon.impl.bullet.thread.PhysicsThread;
 import dev.lazurite.rayon.impl.event.ClientEventHandler;
@@ -31,7 +30,6 @@ public final class Rayon {
         NativeLoader.load();
         modBus.addListener(EntityNetworking::register);
         PhysicsSpaceEvents.STEP.register(PressureGenerator::step);
-        PhysicsSpaceEvents.STEP.register(TerrainGenerator::step);
         ServerEventHandler.register();
 
         if (FMLEnvironment.dist.isClient()) {

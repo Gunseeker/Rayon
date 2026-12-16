@@ -7,8 +7,6 @@ import dev.lazurite.rayon.impl.bullet.collision.space.block.BlockProperty;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
-
 import java.util.List;
 import java.util.Optional;
 
@@ -18,7 +16,7 @@ public interface ChunkCache {
         return new SimpleChunkCache(space);
     }
 
-    static boolean isValidBlock(BlockState blockState) {
+    static boolean isValidBlock(BlockState blockState, Level level, BlockPos pos) {
         if (blockState == null) {
             return false;
         }
@@ -26,14 +24,8 @@ public interface ChunkCache {
         final var block = blockState.getBlock();
         final var properties = BlockProperty.getBlockProperty(block);
 
-        return properties != null ? properties.collidable() :
-                !blockState.isAir() &&
-                !block.isPossibleToRespawnInThis(blockState) && (
-                        blockState.getFluidState().isEmpty() || (
-                                blockState.hasProperty(BlockStateProperties.WATERLOGGED) &&
-                                blockState.getValue(BlockStateProperties.WATERLOGGED)
-                        )
-                );
+        return properties != null ? properties.collidable()
+                : !blockState.isAir() && !blockState.getCollisionShape(level, pos).isEmpty();
     }
 
     void refreshAll();

@@ -1,6 +1,8 @@
 package dev.lazurite.rayon.impl.bullet.collision.body;
 
 import com.jme3.bounding.BoundingBox;
+import com.jme3.bullet.collision.shapes.CollisionShape;
+import com.jme3.bullet.collision.shapes.ConvexShape;
 import com.jme3.math.Quaternion;
 import dev.lazurite.rayon.api.PhysicsElement;
 import dev.lazurite.rayon.impl.bullet.collision.body.shape.MinecraftShape;
@@ -51,6 +53,25 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
         this.setRestitution(restitution);
         this.setBuoyancyType(BuoyancyType.WATER);
         this.setDragType(DragType.SIMPLE);
+        updateContinuousCollision();
+    }
+
+    @Override
+    public void setCollisionShape(CollisionShape shape) {
+        super.setCollisionShape(shape);
+        updateContinuousCollision();
+    }
+
+    private void updateContinuousCollision() {
+        if (isStatic() || !(getCollisionShape() instanceof ConvexShape shape)) {
+            return;
+        }
+        var bounds = shape.boundingBox(Vector3f.ZERO, Quaternion.IDENTITY, new BoundingBox());
+        float halfThickness = Math.min(bounds.getXExtent(), Math.min(bounds.getYExtent(), bounds.getZExtent()));
+        // libbulletjme uses an inscribed sphere for fast motion. Shape contact
+        // extents and margins remain the same at normal speeds.
+        setCcdSweptSphereRadius(Math.min(0.085f, 0.8f * halfThickness));
+        setCcdMotionThreshold(0.1f);
     }
 
     public PhysicsElement getElement() {

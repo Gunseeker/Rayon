@@ -9,7 +9,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
-import net.minecraft.util.Mth;
+import com.jme3.math.Vector3f;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -38,7 +38,7 @@ public class SimpleChunkCache implements ChunkCache {
     }
 
     private void loadBlockData(BlockPos blockPos, Level level, BlockState blockState) {
-        if (ChunkCache.isValidBlock(blockState)) {
+        if (ChunkCache.isValidBlock(blockState, level, blockPos)) {
             blockData.put(blockPos, new BlockData(level, blockPos, blockState, ShapeCache.getShapeFor(blockState, level, blockPos)));
         } else {
             blockData.remove(blockPos);
@@ -67,7 +67,10 @@ public class SimpleChunkCache implements ChunkCache {
                 continue;
             }
 
-            var aabb = bounds.inflate(1.0f + Mth.sqrt(rigidBody.getSquaredSpeed()) / 20);
+            float tickSeconds = space.getAccuracy() * MinecraftSpace.SUBSTEPS;
+            var velocity = rigidBody.getLinearVelocity(new Vector3f());
+            var aabb = bounds.expandTowards(velocity.x * tickSeconds, velocity.y * tickSeconds, velocity.z * tickSeconds)
+                    .inflate(0.65);
 
             BlockPos.betweenClosedStream(aabb).forEach(blockPos -> {
                 long key = blockPos.asLong();

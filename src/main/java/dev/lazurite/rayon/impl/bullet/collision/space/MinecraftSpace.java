@@ -18,6 +18,7 @@ import dev.lazurite.rayon.impl.bullet.collision.body.TerrainRigidBody;
 import dev.lazurite.rayon.impl.bullet.collision.space.cache.ChunkCache;
 import dev.lazurite.rayon.impl.bullet.collision.space.cache.ShapeCache;
 import dev.lazurite.rayon.impl.bullet.collision.space.generator.EntityCollisionGenerator;
+import dev.lazurite.rayon.impl.bullet.collision.space.generator.TerrainGenerator;
 import dev.lazurite.rayon.impl.bullet.collision.space.storage.SpaceStorage;
 import dev.lazurite.rayon.impl.bullet.math.Convert;
 import dev.lazurite.rayon.impl.bullet.thread.PhysicsThread;
@@ -42,6 +43,7 @@ import java.util.function.Consumer;
 
 /** The per-level Bullet simulation. Game-thread input is refreshed before worker substeps. */
 public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionListener {
+    public static final int SUBSTEPS = 3;
     private static final float SUPPORT_TOLERANCE = 0.025f;
     private final Map<BlockPos, TerrainRigidBody> terrainMap = new ConcurrentHashMap<>();
     private final Map<Entity, EntityRigidBody> entities = new IdentityHashMap<>();
@@ -199,10 +201,13 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
         stepping = true;
         thread.execute(() -> {
             try {
-                for (int index = 0; index < 3 && !closed; index++) {
+                if (!closed) {
+                    TerrainGenerator.step(this);
+                }
+                for (int index = 0; index < SUBSTEPS && !closed; index++) {
                     distributeEvents();
                     PhysicsSpaceEvents.STEP.dispatch(listener -> listener.onStep(this));
-                    update(1f / 60f);
+                    update(getAccuracy());
                 }
             } finally {
                 stepping = false;
