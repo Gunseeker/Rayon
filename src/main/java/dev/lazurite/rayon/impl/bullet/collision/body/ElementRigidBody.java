@@ -29,6 +29,8 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
     private float dragCoefficient;
     private BuoyancyType buoyancyType;
     private DragType dragType;
+    private float waterDisplacementVolume;
+    private volatile float waterImmersion;
     private BoundingBox currentBoundingBox = new BoundingBox();
     private AABB currentMinecraftBoundingBox = new AABB(0, 0, 0, 0, 0 ,0);
 
@@ -87,6 +89,27 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
 
     public void setDragCoefficient(float dragCoefficient) {
         this.dragCoefficient = dragCoefficient;
+    }
+
+    /** Effective displaced volume in cubic blocks, independent of the contact shape. */
+    public void setWaterDisplacementVolume(float volume) {
+        if (!Float.isFinite(volume) || volume <= 0) {
+            throw new IllegalArgumentException("Water displacement volume must be finite and positive");
+        }
+        waterDisplacementVolume = volume;
+    }
+
+    public float getWaterDisplacementVolume() {
+        return waterDisplacementVolume > 0 ? waterDisplacementVolume : getMinecraftShape().getVolume();
+    }
+
+    /** Fraction of the body's sampled volume in water on the last physics step. */
+    public float getWaterImmersion() {
+        return waterImmersion;
+    }
+
+    public void setWaterImmersion(float fraction) {
+        waterImmersion = fraction;
     }
 
     public BuoyancyType getBuoyancyType() {

@@ -25,7 +25,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 public final class ServerEventHandler {
-    private static final Map<Entity, Map<ServerPlayer, Boolean>> TRACKERS = new IdentityHashMap<>();
+    private static final Map<Entity, Tracking> TRACKERS = new IdentityHashMap<>();
     private static PhysicsThread thread;
 
     private ServerEventHandler() {}
@@ -83,24 +83,24 @@ public final class ServerEventHandler {
 
     private static void onStartTracking(PlayerEvent.StartTracking event) {
         if (event.getEntity() instanceof ServerPlayer player && EntityPhysicsElement.is(event.getTarget())) {
-            TRACKERS.computeIfAbsent(event.getTarget(), key -> new HashMap<>()).put(player, true);
+            TRACKERS.computeIfAbsent(event.getTarget(), key -> new Tracking()).watchers.put(player, true);
         }
     }
 
     private static void onStopTracking(PlayerEvent.StopTracking event) {
         var entity = event.getTarget();
-        var watchers = TRACKERS.get(entity);
-        if (watchers != null) {
-            watchers.remove(event.getEntity());
-            if (watchers.isEmpty()) {
+        var tracking = TRACKERS.get(entity);
+        if (tracking != null) {
+            tracking.watchers.remove(event.getEntity());
+            if (tracking.watchers.isEmpty()) {
                 TRACKERS.remove(entity);
             }
         }
     }
 
     public static boolean isTracking(ServerPlayer player, Entity entity) {
-        var watchers = TRACKERS.get(entity);
-        return watchers != null && watchers.containsKey(player);
+        var tracking = TRACKERS.get(entity);
+        return tracking != null && tracking.watchers.containsKey(player);
     }
 
     private static void onLevelTick(LevelTickEvent.Pre event) {
@@ -131,16 +131,22 @@ public final class ServerEventHandler {
         }
     }
 
-    private static void synchronize(EntityRigidBody body, Map<ServerPlayer, Boolean> watchers) {
-        if (watchers == null) {
+    private static void synchronize(EntityRigidBody body, Tracking tracking) {
+        if (tracking == null) {
             return;
         }
-        boolean moved = body.isActive() && body.isPositionDirty();
+        boolean active = body.isActive();
+        boolean stopped = tracking.wasActive && !active;
+        tracking.wasActive = active;
+        var movement = active || stopped || tracking.lastMovement == null ? EntityNetworking.Movement.capture(body) : null;
+        boolean moved = stopped || movement != null && movedSince(tracking.lastMovement, movement);
+        if (moved) {
+            tracking.lastMovement = movement;
+        }
         boolean propertiesChanged = body.arePropertiesDirty();
-        EntityNetworking.Movement movement = null;
         EntityNetworking.Properties properties = null;
 
-        for (var watcher : watchers.entrySet()) {
+        for (var watcher : tracking.watchers.entrySet()) {
             var player = watcher.getKey();
             if (!player.connection.hasChannel(EntityNetworking.Movement.TYPE)) {
                 continue;
@@ -163,6 +169,21 @@ public final class ServerEventHandler {
         if (propertiesChanged) {
             body.setPropertiesDirty(false);
         }
+    }
+
+    private static boolean movedSince(EntityNetworking.Movement previous, EntityNetworking.Movement current) {
+        if (previous == null || previous.location().distanceToSqr(current.location()) > 0.025 * 0.025) {
+            return true;
+        }
+        float dot = previous.qx() * current.qx() + previous.qy() * current.qy()
+                + previous.qz() * current.qz() + previous.qw() * current.qw();
+        return Math.abs(dot) < 0.9998f;
+    }
+
+    private static final class Tracking {
+        private final Map<ServerPlayer, Boolean> watchers = new HashMap<>();
+        private EntityNetworking.Movement lastMovement;
+        private boolean wasActive;
     }
 }
 
