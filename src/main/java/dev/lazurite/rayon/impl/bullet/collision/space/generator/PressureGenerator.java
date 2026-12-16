@@ -14,6 +14,9 @@ public final class PressureGenerator {
     public static final float WATER_DENSITY = 1000f;
     private static final float AIR_DENSITY = 1.225f;
     private static final int SAMPLES_PER_AXIS = 3;
+    private static final float WATER_LINEAR_RATE = 15f;
+    private static final float WATER_ANGULAR_RATE = 12f;
+    private static final float WATER_SURFACE_ANGULAR_RATE = 12f;
 
     private PressureGenerator() {}
 
@@ -58,7 +61,10 @@ public final class PressureGenerator {
             }
 
             // Passive forces should not cancel Bullet's transition from active to sleeping.
-            if (sample.flow.lengthSquared() < 0.0025f) {
+            boolean stillWater = sample.flow.lengthSquared() < 0.0025f;
+            if (immersion == 0 || stillWater && (body.isWaterBuoyancyEnabled()
+                    ? Math.abs(sample.buoyantMass - body.getMass()) < body.getMass() * 0.08f
+                    : velocity.lengthSquared() < 0.0025f)) {
                 body.restoreActivationState(activationState, deactivationTime);
             }
         }
@@ -106,16 +112,26 @@ public final class PressureGenerator {
         float mass = body.getMass();
         if (body.isWaterBuoyancyEnabled()) {
             // Limit the initial acceleration of exceptionally light shapes on water entry.
-            float displacedMass = Math.min(WATER_DENSITY * body.getWaterDisplacementVolume(), 4 * mass) * immersion;
-            body.applyForce(gravity.mult(-displacedMass), sample.center);
+            sample.buoyantMass = Math.min(WATER_DENSITY * body.getWaterDisplacementVolume(), 4 * mass) * immersion;
+            body.applyForce(gravity.mult(-sample.buoyantMass), sample.center);
         }
         if (body.isWaterDragEnabled()) {
-            float damping = (float) Math.sqrt(immersion) * Math.max(0, body.getDragCoefficient());
-            float linearBlend = (float) -Math.expm1(-48 * damping * dt);
-            float angularDecay = (float) Math.exp(-80 * damping * dt);
+            float drag = Math.max(0, body.getDragCoefficient());
+            float surfaceContact = 4 * immersion * (1 - immersion);
+            float linearRate = WATER_LINEAR_RATE * immersion;
             var relativeVelocity = sample.flow.mult(1.6f).subtractLocal(velocity);
-            body.applyCentralForce(relativeVelocity.multLocal(mass * linearBlend / dt));
-            var angularVelocity = body.getAngularVelocity(new Vector3f()).multLocal(angularDecay);
+            // Crossing the waterline displaces water. Apply extra resistance to fast
+            // vertical motion and heave, without braking horizontal drift or spin.
+            float verticalRate = linearRate + 32 * surfaceContact + 9 * Math.abs(relativeVelocity.y) * immersion;
+            float horizontalBlend = (float) -Math.expm1(-linearRate * drag * dt);
+            float verticalBlend = (float) -Math.expm1(-verticalRate * drag * dt);
+            body.applyCentralForce(relativeVelocity.multLocal(horizontalBlend, verticalBlend, horizontalBlend).multLocal(mass / dt));
+
+            // Buoyancy supplies the righting torque. Extra resistance at the waterline
+            // damps rocking after the item rises while leaving submerged spin intact longer.
+            float angularRate = WATER_ANGULAR_RATE * immersion + WATER_SURFACE_ANGULAR_RATE * surfaceContact;
+            var angularVelocity = body.getAngularVelocity(new Vector3f());
+            angularVelocity.multLocal((float) Math.exp(-angularRate * drag * dt));
             body.setAngularVelocity(angularVelocity);
         }
     }
@@ -150,11 +166,13 @@ public final class PressureGenerator {
         private final Vector3f center = new Vector3f();
         private final Vector3f flow = new Vector3f();
         private float weight;
+        private float buoyantMass;
 
         void clear() {
             center.zero();
             flow.zero();
             weight = 0;
+            buoyantMass = 0;
         }
 
         void add(Vector3f point, Vector3f current, float fraction) {
