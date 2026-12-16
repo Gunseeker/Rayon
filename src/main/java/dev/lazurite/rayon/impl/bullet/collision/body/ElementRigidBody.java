@@ -33,6 +33,8 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
     private DragType dragType;
     private float waterDisplacementVolume;
     private volatile float waterImmersion;
+    private boolean lavaPhysicsEnabled;
+    private volatile float lavaImmersion;
     private BoundingBox currentBoundingBox = new BoundingBox();
     private AABB currentMinecraftBoundingBox = new AABB(0, 0, 0, 0, 0 ,0);
 
@@ -131,6 +133,22 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
 
     public void setWaterImmersion(float fraction) {
         waterImmersion = fraction;
+    }
+
+    public boolean isLavaPhysicsEnabled() {
+        return lavaPhysicsEnabled;
+    }
+
+    public void setLavaPhysicsEnabled(boolean enabled) {
+        lavaPhysicsEnabled = enabled;
+    }
+
+    public float getLavaImmersion() {
+        return lavaImmersion;
+    }
+
+    public void setLavaImmersion(float fraction) {
+        lavaImmersion = fraction;
     }
 
     public BuoyancyType getBuoyancyType() {

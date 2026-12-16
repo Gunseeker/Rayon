@@ -36,6 +36,8 @@ public interface ChunkCache {
     Optional<BlockData> getBlockData(BlockPos blockPos);
     boolean hasWater();
     WaterCell getWaterCell(long position);
+    boolean hasLava();
+    WaterCell getLavaCell(long position);
 
     boolean isActive(BlockPos blockPos);
     boolean retainsTerrain(BlockPos blockPos);

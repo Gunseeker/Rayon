@@ -23,6 +23,7 @@ public class SimpleChunkCache implements ChunkCache {
     private final MinecraftSpace space;
     private final Map<BlockPos, BlockData> blockData = new ConcurrentHashMap<>();
     private final Long2ObjectMap<WaterCell> water = new Long2ObjectOpenHashMap<>();
+    private final Long2ObjectMap<WaterCell> lava = new Long2ObjectOpenHashMap<>();
     private final LongSet activePositions = new LongOpenHashSet();
     private final LongSet sleepingTerrain = new LongOpenHashSet();
     private int blockRevision;
@@ -54,6 +55,7 @@ public class SimpleChunkCache implements ChunkCache {
         activePositions.clear();
         sleepingTerrain.clear();
         water.clear();
+        lava.clear();
 
         for (var rigidBody : space.getRigidBodiesByClass(ElementRigidBody.class)) {
             if (!rigidBody.terrainLoadingEnabled()) {
@@ -88,6 +90,8 @@ public class SimpleChunkCache implements ChunkCache {
                 var fluid = blockState.getFluidState();
                 if (fluid.is(FluidTags.WATER)) {
                     water.put(key, new WaterCell(fluid.getHeight(level, blockPos), Convert.toBullet(fluid.getFlow(level, blockPos))));
+                } else if (fluid.is(FluidTags.LAVA)) {
+                    lava.put(key, new WaterCell(fluid.getHeight(level, blockPos), Convert.toBullet(fluid.getFlow(level, blockPos))));
                 }
             });
         }
@@ -118,6 +122,16 @@ public class SimpleChunkCache implements ChunkCache {
     @Override
     public WaterCell getWaterCell(long position) {
         return water.get(position);
+    }
+
+    @Override
+    public boolean hasLava() {
+        return !lava.isEmpty();
+    }
+
+    @Override
+    public WaterCell getLavaCell(long position) {
+        return lava.get(position);
     }
 
     @Override
