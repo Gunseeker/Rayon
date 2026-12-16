@@ -1,9 +1,12 @@
 package dev.lazurite.rayon.impl.bullet.collision.space;
 
+import com.jme3.bounding.BoundingBox;
 import com.jme3.bullet.PhysicsSpace;
 import com.jme3.bullet.collision.PhysicsCollisionEvent;
 import com.jme3.bullet.collision.PhysicsCollisionListener;
 import com.jme3.bullet.collision.PhysicsCollisionObject;
+import com.jme3.bullet.collision.shapes.BoxCollisionShape;
+import com.jme3.bullet.objects.PhysicsGhostObject;
 import com.jme3.math.Quaternion;
 import com.jme3.math.Vector3f;
 import dev.lazurite.rayon.api.EntityPhysicsElement;
@@ -39,6 +42,7 @@ import java.util.function.Consumer;
 
 /** The per-level Bullet simulation. Game-thread input is refreshed before worker substeps. */
 public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionListener {
+    private static final float SUPPORT_TOLERANCE = 0.025f;
     private final Map<BlockPos, TerrainRigidBody> terrainMap = new ConcurrentHashMap<>();
     private final Map<Entity, EntityRigidBody> entities = new IdentityHashMap<>();
     private final Set<Entity> pendingEntities = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -48,6 +52,7 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
     private final ShapeCache shapeCache = new ShapeCache();
     private final ModelPatterns modelPatterns = new ModelPatterns();
     private final Set<SectionPos> previousBlockUpdates = new HashSet<>();
+    private PhysicsGhostObject supportProbe;
     private volatile boolean stepping;
     private volatile boolean closed;
 
@@ -230,12 +235,45 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
         if (!object.isInWorld()) {
             return;
         }
+        var supported = !closed && object instanceof ElementRigidBody body ? findSleepingBodiesAbove(body) : Set.<ElementRigidBody>of();
         super.removeCollisionObject(object);
+        for (var body : supported) {
+            body.activate();
+        }
         if (object instanceof ElementRigidBody body) {
             PhysicsSpaceEvents.ELEMENT_REMOVED.dispatch(listener -> listener.onElementRemoved(this, body));
         } else if (object instanceof TerrainRigidBody terrain) {
             terrainMap.remove(terrain.getBlockPos(), terrain);
         }
+    }
+
+    private Set<ElementRigidBody> findSleepingBodiesAbove(ElementRigidBody removed) {
+        if (supportProbe == null) {
+            // A temporary contact query uses the broadphase without adding another body to the world.
+            var shape = new BoxCollisionShape(new Vector3f(1, 1, 1));
+            shape.setMargin(0.001f);
+            supportProbe = new PhysicsGhostObject(shape);
+        }
+
+        var bounds = removed.boundingBox(new BoundingBox());
+        var center = bounds.getCenter(new Vector3f());
+        float halfHeight = bounds.getYExtent() * 0.5f;
+        supportProbe.getCollisionShape().setScale(new Vector3f(bounds.getXExtent() + SUPPORT_TOLERANCE,
+                halfHeight + SUPPORT_TOLERANCE, bounds.getZExtent() + SUPPORT_TOLERANCE));
+        supportProbe.setPhysicsLocation(new Vector3f(center.x, center.y + halfHeight, center.z));
+        supportProbe.setCollisionGroup(removed.getCollisionGroup());
+        supportProbe.setCollideWithGroups(removed.getCollideWithGroups());
+
+        var supported = new HashSet<ElementRigidBody>();
+        var position = new Vector3f();
+        contactTest(supportProbe, event -> {
+            var other = event.getObjectA() == supportProbe ? event.getObjectB() : event.getObjectA();
+            if (other instanceof ElementRigidBody body && body != removed && !body.isStatic() && !body.isActive()
+                    && body.getPhysicsLocation(position).y > center.y) {
+                supported.add(body);
+            }
+        });
+        return supported;
     }
 
     public boolean isServer() {

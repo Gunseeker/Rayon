@@ -132,6 +132,12 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
         return this.frame;
     }
 
+    /** Restore Bullet's sleep decision after applying forces that use Libbulletjme's waking API. */
+    public void restoreActivationState(int state, float deactivationTime) {
+        setActivationState(nativeId(), state);
+        setDeactivationTime(deactivationTime);
+    }
+
     public Clock getSleepTimer() {
         return this.sleepTimer;
     }

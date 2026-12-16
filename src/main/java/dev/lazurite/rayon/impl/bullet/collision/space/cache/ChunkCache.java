@@ -46,6 +46,7 @@ public interface ChunkCache {
     WaterCell getWaterCell(long position);
 
     boolean isActive(BlockPos blockPos);
+    boolean retainsTerrain(BlockPos blockPos);
 
     record BlockData(Level level, BlockPos blockPos, BlockState blockState, MinecraftShape shape) {}
     record WaterCell(float height, Vector3f flow) {}

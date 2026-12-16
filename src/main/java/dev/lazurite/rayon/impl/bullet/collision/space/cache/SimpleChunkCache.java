@@ -24,6 +24,7 @@ public class SimpleChunkCache implements ChunkCache {
     private final Map<BlockPos, BlockData> blockData = new ConcurrentHashMap<>();
     private final Long2ObjectMap<WaterCell> water = new Long2ObjectOpenHashMap<>();
     private final LongSet activePositions = new LongOpenHashSet();
+    private final LongSet sleepingTerrain = new LongOpenHashSet();
     private int blockRevision;
 
     SimpleChunkCache(MinecraftSpace space) {
@@ -51,14 +52,22 @@ public class SimpleChunkCache implements ChunkCache {
         boolean refreshShapes = currentRevision != blockRevision;
         blockRevision = currentRevision;
         activePositions.clear();
+        sleepingTerrain.clear();
         water.clear();
 
         for (var rigidBody : space.getRigidBodiesByClass(ElementRigidBody.class)) {
-            if (!rigidBody.terrainLoadingEnabled() || !rigidBody.isActive()) {
+            if (!rigidBody.terrainLoadingEnabled()) {
                 continue;
             }
 
-            var aabb = rigidBody.getCurrentMinecraftBoundingBox().inflate(1.0f + Mth.sqrt(rigidBody.getSquaredSpeed()) / 20);
+            var bounds = rigidBody.getCurrentMinecraftBoundingBox();
+            if (!rigidBody.isActive()) {
+                // Retain already loaded collision surfaces without reading terrain or fluids for sleeping bodies.
+                BlockPos.betweenClosedStream(bounds.inflate(0.5)).forEach(pos -> sleepingTerrain.add(pos.asLong()));
+                continue;
+            }
+
+            var aabb = bounds.inflate(1.0f + Mth.sqrt(rigidBody.getSquaredSpeed()) / 20);
 
             BlockPos.betweenClosedStream(aabb).forEach(blockPos -> {
                 long key = blockPos.asLong();
@@ -111,5 +120,10 @@ public class SimpleChunkCache implements ChunkCache {
     @Override
     public boolean isActive(BlockPos blockPos) {
         return activePositions.contains(blockPos.asLong());
+    }
+
+    @Override
+    public boolean retainsTerrain(BlockPos blockPos) {
+        return blockData.containsKey(blockPos) || sleepingTerrain.contains(blockPos.asLong());
     }
 }

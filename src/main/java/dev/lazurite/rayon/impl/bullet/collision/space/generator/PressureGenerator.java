@@ -37,6 +37,7 @@ public final class PressureGenerator {
                 continue;
             }
 
+            int activationState = body.getActivationState();
             float deactivationTime = body.getDeactivationTime();
             body.getPhysicsLocation(location);
             body.getPhysicsRotation(rotation);
@@ -56,10 +57,9 @@ public final class PressureGenerator {
                 applyAirDrag(body, location, rotation, velocity, bounds, 1 - immersion);
             }
 
-            // Libbulletjme wakes a body on every force or velocity change. Preserve Bullet's
-            // own sleep timer during passive damping and hydrostatic support.
+            // Passive forces should not cancel Bullet's transition from active to sleeping.
             if (sample.flow.lengthSquared() < 0.0025f) {
-                body.setDeactivationTime(deactivationTime);
+                body.restoreActivationState(activationState, deactivationTime);
             }
         }
     }
