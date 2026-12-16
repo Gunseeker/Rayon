@@ -46,9 +46,7 @@ public final class ShapeCache {
     private MinecraftShape voxelShape(BlockState state, Level level, BlockPos position) {
         var voxel = state.getCollisionShape(level, position);
         if (!voxel.isEmpty() && !Block.isShapeFullBlock(voxel)) {
-            var shape = MinecraftShape.convex(voxel);
-            shape.setMargin(0.006f);
-            return shape;
+            return new MinecraftShape.TerrainBoxes(voxel);
         }
         if (fallback == null) {
             fallback = MinecraftShape.box(new AABB(-0.5, -0.5, -0.5, 0.5, 0.5, 0.5));

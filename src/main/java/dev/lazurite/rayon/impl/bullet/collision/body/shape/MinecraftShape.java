@@ -2,6 +2,7 @@ package dev.lazurite.rayon.impl.bullet.collision.body.shape;
 
 import com.jme3.bounding.BoundingBox;
 import com.jme3.bullet.collision.shapes.BoxCollisionShape;
+import com.jme3.bullet.collision.shapes.CompoundCollisionShape;
 import com.jme3.bullet.collision.shapes.HullCollisionShape;
 import com.jme3.bullet.collision.shapes.MeshCollisionShape;
 import com.jme3.bullet.collision.shapes.infos.IndexedMesh;
@@ -76,6 +77,37 @@ public interface MinecraftShape {
         @Override
         public float getVolume() {
             return unscaledVolume();
+        }
+    }
+
+    /** A block collision shape composed of its actual voxel boxes in block-local coordinates. */
+    final class TerrainBoxes extends CompoundCollisionShape implements MinecraftShape {
+        private final List<Triangle> triangles;
+        private final float volume;
+
+        public TerrainBoxes(VoxelShape voxel) {
+            var boxes = voxel.toAabbs();
+            float sum = 0;
+            for (var part : boxes) {
+                var bounds = Convert.toBullet(part);
+                var box = new Box(bounds);
+                var center = bounds.getCenter(new Vector3f()).subtractLocal(0.5f, 0.5f, 0.5f);
+                addChildShape(box, center);
+                sum += (float) (part.getXsize() * part.getYsize() * part.getZsize());
+            }
+            volume = sum;
+            triangles = Triangle.getMeshOf(voxel);
+        }
+
+        @Override
+        public List<Triangle> getTriangles(Quaternion quaternion) {
+            return Quaternion.IDENTITY.equals(quaternion)
+                    ? triangles : triangles.stream().map(triangle -> triangle.transform(quaternion)).toList();
+        }
+
+        @Override
+        public float getVolume() {
+            return volume;
         }
     }
 

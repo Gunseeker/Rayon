@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class SimpleChunkCache implements ChunkCache {
@@ -40,14 +41,15 @@ public class SimpleChunkCache implements ChunkCache {
 
     private void loadBlockData(BlockPos blockPos, Level level, BlockState blockState) {
         if (ChunkCache.isValidBlock(blockState, level, blockPos)) {
-            blockData.put(blockPos, new BlockData(level, blockPos, blockState, ShapeCache.getShapeFor(blockState, level, blockPos)));
+            blockData.put(blockPos, new BlockData(level, blockPos, blockState,
+                    ShapeCache.getShapeFor(blockState, level, blockPos), blockState.getCollisionShape(level, blockPos)));
         } else {
             blockData.remove(blockPos);
         }
     }
 
     @Override
-    public void refreshAll() {
+    public void refreshAll(Set<ElementRigidBody> recoveryBodies) {
         var level = space.getLevel();
         int currentRevision = space.getModelPatterns().getBlockRevision();
         boolean refreshShapes = currentRevision != blockRevision;
@@ -72,7 +74,7 @@ public class SimpleChunkCache implements ChunkCache {
             float tickSeconds = space.getAccuracy() * MinecraftSpace.SUBSTEPS;
             var velocity = rigidBody.getLinearVelocity(new Vector3f());
             var aabb = bounds.expandTowards(velocity.x * tickSeconds, velocity.y * tickSeconds, velocity.z * tickSeconds)
-                    .inflate(0.65);
+                    .inflate(recoveryBodies.contains(rigidBody) ? 1.2 : 0.65);
 
             BlockPos.betweenClosedStream(aabb).forEach(blockPos -> {
                 long key = blockPos.asLong();
@@ -83,7 +85,7 @@ public class SimpleChunkCache implements ChunkCache {
                 activePositions.add(key);
                 var blockState = level.getBlockState(blockPos);
                 var cached = blockData.get(blockPos);
-                if (cached == null || refreshShapes || cached.blockState() != blockState) {
+                if (cached == null || refreshShapes || cached.blockState() != blockState || blockState.getBlock().hasDynamicShape()) {
                     loadBlockData(blockPos.immutable(), level, blockState);
                 }
 

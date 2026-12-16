@@ -18,6 +18,7 @@ import dev.lazurite.rayon.impl.bullet.collision.body.TerrainRigidBody;
 import dev.lazurite.rayon.impl.bullet.collision.space.cache.ChunkCache;
 import dev.lazurite.rayon.impl.bullet.collision.space.cache.ShapeCache;
 import dev.lazurite.rayon.impl.bullet.collision.space.generator.EntityCollisionGenerator;
+import dev.lazurite.rayon.impl.bullet.collision.space.generator.BlockRecovery;
 import dev.lazurite.rayon.impl.bullet.collision.space.generator.TerrainGenerator;
 import dev.lazurite.rayon.impl.bullet.collision.space.storage.SpaceStorage;
 import dev.lazurite.rayon.impl.bullet.math.Convert;
@@ -53,7 +54,9 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
     private final ChunkCache chunkCache;
     private final ShapeCache shapeCache = new ShapeCache();
     private final ModelPatterns modelPatterns = new ModelPatterns();
-    private final Set<SectionPos> previousBlockUpdates = new HashSet<>();
+    private Set<BlockPos> previousBlockUpdates = new HashSet<>();
+    private final Set<SectionPos> changedSections = new HashSet<>();
+    private final BlockRecovery blockRecovery = new BlockRecovery();
     private PhysicsGhostObject supportProbe;
     private volatile boolean stepping;
     private volatile boolean closed;
@@ -181,21 +184,28 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
             return;
         }
 
+        var updates = previousBlockUpdates;
+        Set<ElementRigidBody> recoveryBodies = updates.isEmpty() ? Set.of() : new HashSet<>();
         var bodies = getRigidBodiesByClass(ElementRigidBody.class);
         for (var rigidBody : bodies) {
             rigidBody.updateFrame();
             if (!rigidBody.terrainLoadingEnabled()) {
                 continue;
             }
-            for (var section : previousBlockUpdates) {
+            for (var section : changedSections) {
                 if (rigidBody.isNear(section)) {
                     rigidBody.activate();
+                    if (BlockPos.betweenClosedStream(rigidBody.getCurrentMinecraftBoundingBox().inflate(0.02))
+                            .anyMatch(updates::contains)) {
+                        recoveryBodies.add(rigidBody);
+                    }
                     break;
                 }
             }
         }
-        previousBlockUpdates.clear();
-        chunkCache.refreshAll();
+        previousBlockUpdates = new HashSet<>();
+        changedSections.clear();
+        chunkCache.refreshAll(recoveryBodies);
         EntityCollisionGenerator.step(this);
         useCurrentFrame.run();
         stepping = true;
@@ -203,6 +213,7 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
             try {
                 if (!closed) {
                     TerrainGenerator.step(this);
+                    blockRecovery.resolve(this, updates, recoveryBodies);
                 }
                 for (int index = 0; index < SUBSTEPS && !closed; index++) {
                     distributeEvents();
@@ -290,7 +301,8 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
     }
 
     public void doBlockUpdate(BlockPos blockPos) {
-        previousBlockUpdates.add(SectionPos.of(blockPos));
+        previousBlockUpdates.add(blockPos.immutable());
+        changedSections.add(SectionPos.of(blockPos));
     }
 
     public void wakeNearbyElementRigidBodies(BlockPos blockPos) {

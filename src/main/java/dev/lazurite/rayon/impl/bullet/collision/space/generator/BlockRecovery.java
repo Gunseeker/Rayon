@@ -1,0 +1,146 @@
+package dev.lazurite.rayon.impl.bullet.collision.space.generator;
+
+import com.jme3.bounding.BoundingBox;
+import com.jme3.bullet.collision.shapes.BoxCollisionShape;
+import com.jme3.bullet.objects.PhysicsGhostObject;
+import com.jme3.math.Vector3f;
+import dev.lazurite.rayon.impl.bullet.collision.body.ElementRigidBody;
+import dev.lazurite.rayon.impl.bullet.collision.space.MinecraftSpace;
+import dev.lazurite.rayon.impl.bullet.math.Convert;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.AABB;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Set;
+
+/** Runs on the worker only when a changed block overlaps a simulated body's neighborhood. */
+public final class BlockRecovery {
+    private static final double CLEARANCE = 0.012;
+    private static final float MAX_DISTANCE = 1.1f;
+    private PhysicsGhostObject probe;
+
+    public void resolve(MinecraftSpace space, Set<BlockPos> changed, Set<ElementRigidBody> bodies) {
+        for (var body : bodies) {
+            if (body.isInWorld()) {
+                resolveBody(space, changed, body);
+            }
+        }
+    }
+
+    private void resolveBody(MinecraftSpace space, Set<BlockPos> changed, ElementRigidBody body) {
+        var bounds = Convert.toMinecraft(body.boundingBox(new BoundingBox()));
+        var occupied = new ArrayList<AABB>();
+        for (var pos : positions(bounds)) {
+            if (!changed.contains(pos)) {
+                continue;
+            }
+            space.getChunkCache().getBlockData(pos).ifPresent(block -> {
+                for (var local : block.voxel().toAabbs()) {
+                    var part = local.move(pos);
+                    if (bounds.intersects(part) && touches(space, body, part)) {
+                        occupied.add(part);
+                    }
+                }
+            });
+        }
+        if (occupied.isEmpty()) {
+            return;
+        }
+
+        var volume = occupied.getFirst();
+        for (var part : occupied) {
+            volume = volume.minmax(part);
+        }
+        var exits = new ArrayList<>(List.of(
+                new Vector3f(0, (float) (volume.maxY - bounds.minY + CLEARANCE), 0),
+                new Vector3f((float) (volume.minX - bounds.maxX - CLEARANCE), 0, 0),
+                new Vector3f((float) (volume.maxX - bounds.minX + CLEARANCE), 0, 0),
+                new Vector3f(0, 0, (float) (volume.minZ - bounds.maxZ - CLEARANCE)),
+                new Vector3f(0, 0, (float) (volume.maxZ - bounds.minZ + CLEARANCE)),
+                new Vector3f(0, (float) (volume.minY - bounds.maxY - CLEARANCE), 0)));
+        exits.sort(Comparator.comparingDouble(Vector3f::lengthSquared));
+        for (var exit : exits) {
+            if (exit.lengthSquared() > MAX_DISTANCE * MAX_DISTANCE) {
+                break;
+            }
+            if (clear(space, bounds, occupied, exit) && !hitsAnotherBody(space, body, exit)) {
+                body.setPhysicsLocation(body.getPhysicsLocation(new Vector3f()).addLocal(exit));
+                var velocity = body.getLinearVelocity(new Vector3f());
+                var normal = exit.normalize();
+                float inward = velocity.dot(normal);
+                if (inward < 0) {
+                    body.setLinearVelocity(velocity.subtractLocal(normal.multLocal(inward)));
+                }
+                body.activate();
+                return;
+            }
+        }
+        // Enclosed bodies stay available to Bullet's ordinary contact solver.
+        body.activate();
+    }
+
+    private boolean touches(MinecraftSpace space, ElementRigidBody body, AABB part) {
+        if (probe == null) {
+            var shape = new BoxCollisionShape(new Vector3f(1, 1, 1));
+            shape.setMargin(0.001f);
+            probe = new PhysicsGhostObject(shape);
+        }
+        probe.getCollisionShape().setScale(new Vector3f((float) (part.getXsize() * 0.5),
+                (float) (part.getYsize() * 0.5), (float) (part.getZsize() * 0.5)));
+        probe.setPhysicsLocation(Convert.toBullet(part.getCenter()));
+        probe.setCollisionGroup(body.getCollisionGroup());
+        probe.setCollideWithGroups(body.getCollisionGroup());
+        boolean[] intersects = {false};
+        space.contactTest(probe, event -> {
+            if ((event.getObjectA() == body || event.getObjectB() == body) && event.getDistance1() < -0.002f) {
+                intersects[0] = true;
+            }
+        });
+        return intersects[0];
+    }
+
+    private static boolean hitsAnotherBody(MinecraftSpace space, ElementRigidBody body, Vector3f exit) {
+        var destination = new PhysicsGhostObject(body.getCollisionShape());
+        destination.setPhysicsLocation(body.getPhysicsLocation(new Vector3f()).addLocal(exit));
+        destination.setPhysicsRotation(body.getPhysicsRotation(new com.jme3.math.Quaternion()));
+        destination.setCollisionGroup(body.getCollisionGroup());
+        destination.setCollideWithGroups(body.getCollideWithGroups());
+        boolean[] intersects = {false};
+        space.contactTest(destination, event -> {
+            var other = event.getObjectA() == destination ? event.getObjectB() : event.getObjectA();
+            if (other instanceof ElementRigidBody && other != body && event.getDistance1() < -0.005f) {
+                intersects[0] = true;
+            }
+        });
+        return intersects[0];
+    }
+
+    private static Iterable<BlockPos> positions(AABB bounds) {
+        return BlockPos.betweenClosed(BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ),
+                BlockPos.containing(bounds.maxX, bounds.maxY, bounds.maxZ));
+    }
+
+    private static boolean clear(MinecraftSpace space, AABB bounds, List<AABB> occupied, Vector3f exit) {
+        var cache = space.getChunkCache();
+        var destination = bounds.move(exit.x, exit.y, exit.z);
+        var swept = bounds.minmax(destination).deflate(0.005);
+        for (var pos : positions(swept)) {
+            if (!cache.isActive(pos)) {
+                return false;
+            }
+            var data = cache.getBlockData(pos).orElse(null);
+            if (data != null) {
+                for (var box : data.voxel().toAabbs()) {
+                    var worldBox = box.move(pos);
+                    if (worldBox.intersects(destination.deflate(0.005))
+                            || worldBox.intersects(swept) && !occupied.contains(worldBox)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+}
