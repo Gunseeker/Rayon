@@ -1,0 +1,168 @@
+package dev.lazurite.rayon.impl.event;
+
+import com.jme3.math.Vector3f;
+import dev.lazurite.rayon.api.EntityPhysicsElement;
+import dev.lazurite.rayon.impl.bullet.collision.body.EntityRigidBody;
+import dev.lazurite.rayon.impl.bullet.collision.space.MinecraftSpace;
+import dev.lazurite.rayon.impl.bullet.collision.space.supplier.entity.ServerEntitySupplier;
+import dev.lazurite.rayon.impl.bullet.collision.space.supplier.level.ServerLevelSupplier;
+import dev.lazurite.rayon.impl.bullet.thread.PhysicsThread;
+import dev.lazurite.rayon.impl.event.network.EntityNetworking;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
+
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Map;
+
+public final class ServerEventHandler {
+    private static final Map<Entity, Map<ServerPlayer, Boolean>> TRACKERS = new IdentityHashMap<>();
+    private static PhysicsThread thread;
+
+    private ServerEventHandler() {}
+
+    public static PhysicsThread getThread() {
+        return thread;
+    }
+
+    public static void register() {
+        var bus = NeoForge.EVENT_BUS;
+        bus.addListener(ServerEventHandler::onStart);
+        bus.addListener(ServerEventHandler::onStop);
+        bus.addListener(ServerEventHandler::onLevelLoad);
+        bus.addListener(ServerEventHandler::onLevelUnload);
+        bus.addListener(ServerEventHandler::onLevelTick);
+        bus.addListener(ServerEventHandler::onLeaveLevel);
+        bus.addListener(ServerEventHandler::onStartTracking);
+        bus.addListener(ServerEventHandler::onStopTracking);
+    }
+
+    private static void onStart(ServerAboutToStartEvent event) {
+        var server = event.getServer();
+        thread = new PhysicsThread(server, Thread.currentThread(), new ServerLevelSupplier(server),
+                new ServerEntitySupplier(), "Rayon Server Physics");
+    }
+
+    private static void onStop(ServerStoppedEvent event) {
+        TRACKERS.clear();
+        if (thread != null) {
+            thread.destroy();
+            thread = null;
+        }
+    }
+
+    private static void onLevelLoad(LevelEvent.Load event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            MinecraftSpace.attach(thread, level);
+        }
+    }
+
+    private static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            TRACKERS.keySet().removeIf(entity -> entity.level() == level);
+            MinecraftSpace.detach(level);
+        }
+    }
+
+    private static void onLeaveLevel(EntityLeaveLevelEvent event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            var entity = event.getEntity();
+            TRACKERS.remove(entity);
+            MinecraftSpace.getOptional(level).ifPresent(space -> space.removeEntity(entity));
+        }
+    }
+
+    private static void onStartTracking(PlayerEvent.StartTracking event) {
+        if (event.getEntity() instanceof ServerPlayer player && EntityPhysicsElement.is(event.getTarget())) {
+            TRACKERS.computeIfAbsent(event.getTarget(), key -> new HashMap<>()).put(player, true);
+        }
+    }
+
+    private static void onStopTracking(PlayerEvent.StopTracking event) {
+        var entity = event.getTarget();
+        var watchers = TRACKERS.get(entity);
+        if (watchers != null) {
+            watchers.remove(event.getEntity());
+            if (watchers.isEmpty()) {
+                TRACKERS.remove(entity);
+            }
+        }
+    }
+
+    public static boolean isTracking(ServerPlayer player, Entity entity) {
+        var watchers = TRACKERS.get(entity);
+        return watchers != null && watchers.containsKey(player);
+    }
+
+    private static void onLevelTick(LevelTickEvent.Pre event) {
+        if (!(event.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+        var space = MinecraftSpace.get(level);
+        if (space == null) {
+            return;
+        }
+        var worker = space.getWorkerThread();
+        if (worker.throwable != null) {
+            throw new IllegalStateException("Rayon server physics failed", worker.throwable);
+        }
+
+        space.step(() -> updateEntities(space, level));
+    }
+
+    private static void updateEntities(MinecraftSpace space, Level level) {
+        for (var body : space.getRigidBodiesByClass(EntityRigidBody.class)) {
+            var entity = body.getElement().cast();
+            if (entity.isRemoved() || entity.level() != level) {
+                continue;
+            }
+            synchronize(body, TRACKERS.get(entity));
+            var location = body.getFrame().getLocation(new Vector3f(), 1.0f);
+            entity.absMoveTo(location.x, location.y, location.z);
+        }
+    }
+
+    private static void synchronize(EntityRigidBody body, Map<ServerPlayer, Boolean> watchers) {
+        if (watchers == null) {
+            return;
+        }
+        boolean moved = body.isActive() && body.isPositionDirty();
+        boolean propertiesChanged = body.arePropertiesDirty();
+        EntityNetworking.Movement movement = null;
+        EntityNetworking.Properties properties = null;
+
+        for (var watcher : watchers.entrySet()) {
+            var player = watcher.getKey();
+            if (!player.connection.hasChannel(EntityNetworking.Movement.TYPE)) {
+                continue;
+            }
+            boolean initial = watcher.getValue();
+            if (initial || propertiesChanged) {
+                if (properties == null) {
+                    properties = EntityNetworking.Properties.capture(body);
+                }
+                EntityNetworking.send(player, properties);
+            }
+            if (initial || (moved && !player.equals(body.getPriorityPlayer()))) {
+                if (movement == null) {
+                    movement = EntityNetworking.Movement.capture(body);
+                }
+                EntityNetworking.send(player, movement);
+            }
+            watcher.setValue(false);
+        }
+        if (propertiesChanged) {
+            body.setPropertiesDirty(false);
+        }
+    }
+}
+

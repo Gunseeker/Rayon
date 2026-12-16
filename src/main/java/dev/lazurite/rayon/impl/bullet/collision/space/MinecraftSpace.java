@@ -1,0 +1,318 @@
+package dev.lazurite.rayon.impl.bullet.collision.space;
+
+import com.jme3.bullet.PhysicsSpace;
+import com.jme3.bullet.collision.PhysicsCollisionEvent;
+import com.jme3.bullet.collision.PhysicsCollisionListener;
+import com.jme3.bullet.collision.PhysicsCollisionObject;
+import com.jme3.math.Quaternion;
+import com.jme3.math.Vector3f;
+import dev.lazurite.rayon.api.EntityPhysicsElement;
+import dev.lazurite.rayon.api.event.collision.ElementCollisionEvents;
+import dev.lazurite.rayon.api.event.collision.PhysicsSpaceEvents;
+import dev.lazurite.rayon.impl.bullet.collision.body.ElementRigidBody;
+import dev.lazurite.rayon.impl.bullet.collision.body.EntityRigidBody;
+import dev.lazurite.rayon.impl.bullet.collision.body.TerrainRigidBody;
+import dev.lazurite.rayon.impl.bullet.collision.space.cache.ChunkCache;
+import dev.lazurite.rayon.impl.bullet.collision.space.cache.ShapeCache;
+import dev.lazurite.rayon.impl.bullet.collision.space.generator.EntityCollisionGenerator;
+import dev.lazurite.rayon.impl.bullet.collision.space.storage.SpaceStorage;
+import dev.lazurite.rayon.impl.bullet.math.Convert;
+import dev.lazurite.rayon.impl.bullet.thread.PhysicsThread;
+import dev.lazurite.rayon.impl.model.ModelPatterns;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+
+/** The per-level Bullet simulation. Game-thread input is refreshed before worker substeps. */
+public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionListener {
+    private final Map<BlockPos, TerrainRigidBody> terrainMap = new ConcurrentHashMap<>();
+    private final Map<Entity, EntityRigidBody> entities = new IdentityHashMap<>();
+    private final Set<Entity> pendingEntities = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final PhysicsThread thread;
+    private final Level level;
+    private final ChunkCache chunkCache;
+    private final ShapeCache shapeCache = new ShapeCache();
+    private final ModelPatterns modelPatterns = new ModelPatterns();
+    private final Set<SectionPos> previousBlockUpdates = new HashSet<>();
+    private volatile boolean stepping;
+    private volatile boolean closed;
+
+    @Nullable
+    public static MinecraftSpace get(Level level) {
+        return ((SpaceStorage) level).getSpace();
+    }
+
+    public static Optional<MinecraftSpace> getOptional(Level level) {
+        return Optional.ofNullable(get(level));
+    }
+
+    public static void attach(PhysicsThread thread, Level level) {
+        if (get(level) == null) {
+            var space = new MinecraftSpace(thread, level);
+            ((SpaceStorage) level).setSpace(space);
+            PhysicsSpaceEvents.INIT.dispatch(listener -> listener.onInit(space));
+        }
+    }
+
+    public static void detach(Level level) {
+        var space = get(level);
+        if (space != null) {
+            ((SpaceStorage) level).setSpace(null);
+            space.close();
+        }
+    }
+
+    public MinecraftSpace(PhysicsThread thread, Level level) {
+        super(BroadphaseType.DBVT);
+        this.thread = thread;
+        this.level = level;
+        this.chunkCache = ChunkCache.create(this);
+        setGravity(new Vector3f(0, -9.807f, 0));
+        addCollisionListener(this);
+        setAccuracy(1f / 60f);
+    }
+
+    /** The join event can occur before the loader inserts the entity into the level. */
+    public void addEntity(Entity entity) {
+        if (!closed && entity instanceof EntityPhysicsElement) {
+            pendingEntities.add(entity);
+        }
+    }
+
+    private void addJoinedEntities() {
+        for (var entity : pendingEntities) {
+            addJoinedEntity(entity);
+        }
+        pendingEntities.clear();
+    }
+
+    private void addJoinedEntity(Entity entity) {
+        if (closed || entity.isRemoved() || level.getEntity(entity.getId()) != entity || !EntityPhysicsElement.is(entity)) {
+            return;
+        }
+        var body = EntityPhysicsElement.get(entity).getRigidBody();
+        if (body.getSpace() != this || entities.putIfAbsent(entity, body) != null) {
+            return;
+        }
+        var position = Convert.toBullet(entity.position());
+        thread.execute(() -> {
+            if (!closed && !entity.isRemoved()) {
+                body.setPhysicsLocation(position);
+                addCollisionObject(body);
+            }
+        });
+    }
+
+    /** Orders a tracking snapshot after creation even if both arrive before the next client tick. */
+    public void updateEntityBody(EntityRigidBody body, Consumer<EntityRigidBody> update) {
+        var entity = body.getElement().cast();
+        if (pendingEntities.remove(entity)) {
+            addJoinedEntity(entity);
+        }
+        if (!closed && entities.get(entity) == body) {
+            thread.execute(() -> {
+                if (!closed && body.isInWorld() && !entity.isRemoved()) {
+                    update.accept(body);
+                }
+            });
+        }
+    }
+
+    public void removeEntity(Entity entity) {
+        pendingEntities.remove(entity);
+        var body = entities.remove(entity);
+        if (body != null && !closed) {
+            thread.execute(() -> removeCollisionObject(body));
+        }
+    }
+
+    private void close() {
+        closed = true;
+        pendingEntities.clear();
+        entities.clear();
+        modelPatterns.clear();
+        if (thread.running && thread.throwable == null) {
+            thread.execute(() -> {
+                for (var body : List.copyOf(getRigidBodyList())) {
+                    removeCollisionObject(body);
+                }
+                terrainMap.clear();
+                destroy();
+            });
+        }
+    }
+
+    public boolean isClosed() {
+        return closed;
+    }
+
+    public void step() {
+        step(() -> {});
+    }
+
+    public void step(Runnable useCurrentFrame) {
+        if (closed || stepping) {
+            return;
+        }
+
+        addJoinedEntities();
+        if (isEmpty()) {
+            return;
+        }
+
+        var bodies = getRigidBodiesByClass(ElementRigidBody.class);
+        for (var rigidBody : bodies) {
+            rigidBody.updateFrame();
+            if (!rigidBody.terrainLoadingEnabled()) {
+                continue;
+            }
+            for (var section : previousBlockUpdates) {
+                if (rigidBody.isNear(section)) {
+                    rigidBody.activate();
+                    break;
+                }
+            }
+        }
+        previousBlockUpdates.clear();
+        chunkCache.refreshAll();
+        EntityCollisionGenerator.step(this);
+        useCurrentFrame.run();
+        stepping = true;
+        thread.execute(() -> {
+            try {
+                for (int index = 0; index < 3 && !closed; index++) {
+                    distributeEvents();
+                    PhysicsSpaceEvents.STEP.dispatch(listener -> listener.onStep(this));
+                    update(1f / 60f);
+                }
+            } finally {
+                stepping = false;
+            }
+        });
+    }
+
+    @Override
+    public void addCollisionObject(PhysicsCollisionObject object) {
+        if (closed || object.isInWorld()) {
+            return;
+        }
+        if (object instanceof ElementRigidBody body) {
+            body.activate();
+            var location = body.getPhysicsLocation(new Vector3f());
+            var rotation = body.getPhysicsRotation(new Quaternion());
+            body.getFrame().set(location, location, rotation, rotation);
+            body.updateBoundingBox();
+        } else if (object instanceof TerrainRigidBody terrain) {
+            terrainMap.put(terrain.getBlockPos(), terrain);
+        }
+        super.addCollisionObject(object);
+        if (object instanceof ElementRigidBody body) {
+            PhysicsSpaceEvents.ELEMENT_ADDED.dispatch(listener -> listener.onElementAdded(this, body));
+        }
+    }
+
+    @Override
+    public void removeCollisionObject(PhysicsCollisionObject object) {
+        if (!object.isInWorld()) {
+            return;
+        }
+        super.removeCollisionObject(object);
+        if (object instanceof ElementRigidBody body) {
+            PhysicsSpaceEvents.ELEMENT_REMOVED.dispatch(listener -> listener.onElementRemoved(this, body));
+        } else if (object instanceof TerrainRigidBody terrain) {
+            terrainMap.remove(terrain.getBlockPos(), terrain);
+        }
+    }
+
+    public boolean isServer() {
+        return !level.isClientSide();
+    }
+
+    public boolean isStepping() {
+        return stepping;
+    }
+
+    public void doBlockUpdate(BlockPos blockPos) {
+        previousBlockUpdates.add(SectionPos.of(blockPos));
+    }
+
+    public void wakeNearbyElementRigidBodies(BlockPos blockPos) {
+        for (var body : getRigidBodiesByClass(ElementRigidBody.class)) {
+            if (body.terrainLoadingEnabled() && body.isNear(blockPos)) {
+                body.activate();
+            }
+        }
+    }
+
+    public Map<BlockPos, TerrainRigidBody> getTerrainMap() {
+        return new HashMap<>(terrainMap);
+    }
+
+    public Optional<TerrainRigidBody> getTerrainObjectAt(BlockPos blockPos) {
+        return Optional.ofNullable(terrainMap.get(blockPos));
+    }
+
+    public void removeTerrainObjectAt(BlockPos blockPos) {
+        var removed = terrainMap.remove(blockPos);
+        if (removed != null) {
+            removeCollisionObject(removed);
+        }
+    }
+
+    public <T> List<T> getRigidBodiesByClass(Class<T> type) {
+        var matches = new ArrayList<T>();
+        for (var body : getRigidBodyList()) {
+            if (type.isInstance(body)) {
+                matches.add(type.cast(body));
+            }
+        }
+        return matches;
+    }
+
+    public PhysicsThread getWorkerThread() {
+        return thread;
+    }
+
+    public Level getLevel() {
+        return level;
+    }
+
+    public ChunkCache getChunkCache() {
+        return chunkCache;
+    }
+
+    public ShapeCache getShapeCache() {
+        return shapeCache;
+    }
+
+    public ModelPatterns getModelPatterns() {
+        return modelPatterns;
+    }
+
+    @Override
+    public void collision(PhysicsCollisionEvent event) {
+        float impulse = event.getAppliedImpulse();
+        if (event.getObjectA() instanceof ElementRigidBody first && event.getObjectB() instanceof ElementRigidBody second) {
+            ElementCollisionEvents.ELEMENT_COLLISION.dispatch(listener -> listener.onCollide(first.getElement(), second.getElement(), impulse));
+        } else if (event.getObjectA() instanceof TerrainRigidBody terrain && event.getObjectB() instanceof ElementRigidBody body) {
+            ElementCollisionEvents.BLOCK_COLLISION.dispatch(listener -> listener.onCollide(body.getElement(), terrain, impulse));
+        } else if (event.getObjectA() instanceof ElementRigidBody body && event.getObjectB() instanceof TerrainRigidBody terrain) {
+            ElementCollisionEvents.BLOCK_COLLISION.dispatch(listener -> listener.onCollide(body.getElement(), terrain, impulse));
+        }
+    }
+}
+

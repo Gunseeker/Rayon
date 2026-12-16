@@ -1,64 +1,123 @@
 plugins {
-    id 'com.github.johnrengelman.shadow' version "$shadow_version"
-    id 'architectury-plugin' version "$architectury_plugin_version"
-    id 'dev.architectury.loom' version "$loom_version" apply false
-    id 'java'
+    id 'java-library'
+    id 'maven-publish'
+    id 'net.neoforged.moddev' version '2.0.150'
 }
 
-architectury {
-    minecraft = rootProject.minecraft_version
+group = 'dev.lazurite'
+version = mod_version
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
 }
 
-subprojects {
-    apply plugin: 'com.github.johnrengelman.shadow'
-    apply plugin: 'dev.architectury.loom'
-    apply plugin: 'architectury-plugin'
-    apply plugin: 'maven-publish'
+repositories {
+    mavenCentral()
+}
 
-    version "${mod_version}+${minecraft_version}"
-    group maven_group
+sourceSets {
+    gameTest
+}
 
-    archivesBaseName = rootProject.archivesBaseName + '-' + name
-    loom.silentMojangMappingsLicense()
-
-    java {
-        toolchain {
-            languageVersion = JavaLanguageVersion.of(17)
-        }
-
-        withSourcesJar()
-    }
-
-    repositories {
-        maven {
-            name 'Lazurite'
-            url 'https://lazurite.dev/releases'
-        }
-        mavenLocal()
-    }
-
-    dependencies {
-        minecraft "com.mojang:minecraft:$minecraft_version"
-        mappings loom.officialMojangMappings()
-    }
-
-    publishing {
-        repositories {
-            maven {
-                name 'Lazurite'
-                url 'https://lazurite.dev/releases'
-                credentials(PasswordCredentials)
-                authentication {
-                    register("basic", BasicAuthentication)
-                }
-            }
-        }
-
-        publications {
-            "${project.name}"(MavenPublication) {
-                artifactId = archivesBaseName
-                from components.java
-            }
+dependencies {
+    jarJar(api("com.github.stephengold:Libbulletjme:${libbulletjme_version}")) {
+        version {
+            strictly "[${libbulletjme_version}]"
+            prefer libbulletjme_version
         }
     }
+    compileOnly 'org.jetbrains:annotations:26.0.2'
+    gameTestCompileOnly sourceSets.main.output
+    gameTestCompileOnly "com.github.stephengold:Libbulletjme:${libbulletjme_version}"
+}
+
+neoForge {
+    version = neo_version
+    addModdingDependenciesTo sourceSets.gameTest
+    mods {
+        rayon {
+            sourceSet sourceSets.main
+        }
+        rayon_test {
+            sourceSet sourceSets.gameTest
+        }
+    }
+    runs {
+        clientSmoke {
+            client()
+            gameDirectory = file('run/client-smoke')
+            sourceSet = sourceSets.gameTest
+            loadedMods = [mods.rayon_test]
+            systemProperty 'rayon.clientSmoke', 'true'
+            programArguments.addAll('--quickPlaySingleplayer', 'rayon-smoke')
+        }
+        gameTestServer {
+            type = 'gameTestServer'
+            gameDirectory = file('run/gametest')
+            sourceSet = sourceSets.gameTest
+            loadedMods = [mods.rayon_test]
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'rayon_test'
+        }
+        client {
+            client()
+            gameDirectory = file('run/client')
+            loadedMods = [mods.rayon]
+        }
+        server {
+            server()
+            gameDirectory = file('run/server')
+            loadedMods = [mods.rayon]
+            programArgument '--nogui'
+        }
+    }
+}
+
+tasks.named('processResources', ProcessResources) {
+    inputs.property 'mod_version', mod_version
+    inputs.property 'minecraft_version', minecraft_version
+    inputs.property 'neo_version', neo_version
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand mod_version: mod_version, minecraft_version: minecraft_version, neo_version: neo_version
+    }
+}
+
+tasks.named('jar', Jar) {
+    from('LICENSE') { into 'META-INF' }
+}
+
+publishing {
+    publications {
+        rayon(MavenPublication) {
+            from components.java
+            artifactId = 'rayon-neoforge'
+        }
+    }
+}
+
+dependencies {
+    clientAdditionalRuntimeClasspath "com.github.stephengold:Libbulletjme:${libbulletjme_version}"
+    serverAdditionalRuntimeClasspath "com.github.stephengold:Libbulletjme:${libbulletjme_version}"
+}
+
+def installGameTestMod = tasks.register('installGameTestMod', Copy) {
+    from tasks.named('jar')
+    into layout.projectDirectory.dir('run/gametest/mods')
+}
+tasks.named('runGameTestServer') {
+    dependsOn installGameTestMod
+}
+
+def prepareClientSmokeWorld = tasks.register('prepareClientSmokeWorld', Copy) {
+    from layout.projectDirectory.dir('run/gametest/world')
+    into layout.projectDirectory.dir('run/client-smoke/saves/rayon-smoke')
+    exclude 'session.lock', 'playerdata/**', 'stats/**', 'advancements/**'
+    dependsOn tasks.named('runGameTestServer')
+}
+def installClientSmokeMod = tasks.register('installClientSmokeMod', Copy) {
+    from tasks.named('jar')
+    into layout.projectDirectory.dir('run/client-smoke/mods')
+}
+tasks.named('runClientSmoke') {
+    dependsOn prepareClientSmokeWorld, installClientSmokeMod
 }
