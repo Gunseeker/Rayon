@@ -12,7 +12,6 @@ import dev.lazurite.rayon.api.model.ModelPattern;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -25,6 +24,7 @@ public interface MinecraftShape {
         return MinecraftShape.box(Convert.toBullet(box));
     }
 
+    /** Creates a box centered on the rigid body's origin using the supplied half extents. */
     static Box box(BoundingBox box) {
         return new Box(box);
     }
@@ -57,24 +57,25 @@ public interface MinecraftShape {
         return new Concave(Triangle.getMeshOf(pattern));
     }
 
-    /* Mostly stable */
     final class Box extends BoxCollisionShape implements MinecraftShape {
-
         private final List<Triangle> triangles;
 
         public Box(BoundingBox boundingBox) {
-            super(boundingBox.getExtent(new Vector3f()).mult(0.5f));
-            this.triangles = new ArrayList<>(MinecraftShape.convex(boundingBox).triangles); // a lil hacky
+            super(boundingBox.getExtent(new Vector3f()));
+            float smallestExtent = Math.min(boundingBox.getXExtent(), Math.min(boundingBox.getYExtent(), boundingBox.getZExtent()));
+            setMargin(Math.min(0.01f, smallestExtent * 0.25f));
+            triangles = Triangle.getMeshOf(boundingBox);
         }
 
         @Override
         public List<Triangle> getTriangles(Quaternion quaternion) {
-            return this.triangles;
+            return Quaternion.IDENTITY.equals(quaternion)
+                    ? triangles : triangles.stream().map(triangle -> triangle.transform(quaternion)).toList();
         }
 
         @Override
         public float getVolume() {
-            return this.toHullShape().aabbVolume();
+            return unscaledVolume();
         }
     }
 

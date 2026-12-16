@@ -7,6 +7,7 @@ import dev.lazurite.rayon.impl.bullet.collision.space.MinecraftSpace;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.FriendlyByteBuf;
@@ -15,6 +16,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -22,8 +24,10 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 
 /** Per-level model data, accessed only on the owning game thread. */
 public final class ModelPatterns {
@@ -34,6 +38,12 @@ public final class ModelPatterns {
 
     private final Map<BlockState, Optional<ModelPattern>> blocks = new HashMap<>();
     private final Map<Item, ModelPattern> items = new HashMap<>();
+    private final Map<ItemModelKey, Optional<ModelPattern>> groundModels = new LinkedHashMap<>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<ItemModelKey, Optional<ModelPattern>> eldest) {
+            return size() > 512;
+        }
+    };
     private int storedQuads;
     private int blockRevision;
 
@@ -45,6 +55,19 @@ public final class ModelPatterns {
         var space = MinecraftSpace.get(level);
         return space == null ? null : space.getModelPatterns().items.get(item);
     }
+
+    public ModelPattern getGroundItem(ItemStack stack, Function<ItemStack, ModelPattern> capture) {
+        var key = new ItemModelKey(stack.getItem(), stack.getComponentsPatch());
+        var cached = groundModels.get(key);
+        if (cached != null) {
+            return cached.orElse(null);
+        }
+        var pattern = capture.apply(stack);
+        groundModels.put(key, Optional.ofNullable(pattern));
+        return pattern;
+    }
+
+    private record ItemModelKey(Item item, DataComponentPatch components) {}
 
     public ModelPattern getBlock(Level level, BlockPos pos, BlockState state) {
         var cached = blocks.get(state);
@@ -66,6 +89,7 @@ public final class ModelPatterns {
     public void clear() {
         blocks.clear();
         items.clear();
+        groundModels.clear();
         storedQuads = 0;
         blockRevision++;
     }

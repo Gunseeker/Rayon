@@ -45,12 +45,35 @@ public final class ClientModelCapture {
 
     /** Call on the physical client's game thread. A missing model leaves the caller's fallback intact. */
     public static ModelPattern captureItem(ItemStack stack, PoseStack pose) {
-        var minecraft = Minecraft.getInstance();
-        var actualPose = pose == null ? new PoseStack() : pose;
-        var pattern = capture(buffers -> minecraft.getItemRenderer().renderStatic(stack, ItemDisplayContext.GROUND,
-                LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, actualPose, buffers, minecraft.level, 0));
+        var pattern = captureItemModel(stack, pose == null ? new PoseStack() : pose);
         upload(true, BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(), pattern);
         return pattern;
+    }
+
+    /** Captures the rendered stack, including custom item renderers, in the standard ground pose. */
+    public static ModelPattern captureGroundItem(ItemStack stack) {
+        var level = Minecraft.getInstance().level;
+        if (level == null || stack.isEmpty()) {
+            return null;
+        }
+        var space = MinecraftSpace.get(level);
+        return space == null ? null : space.getModelPatterns().getGroundItem(stack, ClientModelCapture::captureGroundModel);
+    }
+
+    private static ModelPattern captureGroundModel(ItemStack stack) {
+        if (stack.getComponentsPatch().isEmpty()) {
+            return captureItem(stack, null);
+        }
+        // The payload's registry key identifies a base item. Keep component-specific
+        // geometry local and upload the same base model for all stacks of that item.
+        captureGroundItem(new ItemStack(stack.getItem()));
+        return captureItemModel(stack, new PoseStack());
+    }
+
+    private static ModelPattern captureItemModel(ItemStack stack, PoseStack pose) {
+        var minecraft = Minecraft.getInstance();
+        return capture(buffers -> minecraft.getItemRenderer().renderStatic(stack, ItemDisplayContext.GROUND,
+                LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, pose, buffers, minecraft.level, 0));
     }
 
     private static ModelPattern captureBlock(Level level, BlockPos position, BlockState state) {
@@ -78,7 +101,8 @@ public final class ClientModelCapture {
         }
     }
 
-    private static ModelPattern capture(Consumer<MultiBufferSource> render) {
+    /** Records vertices from a render pass for geometry diagnostics. */
+    public static ModelPattern capture(Consumer<MultiBufferSource> render) {
         List<ModelPattern.Quad> quads = new ArrayList<>();
         Map<RenderType, CaptureConsumer> layers = new IdentityHashMap<>();
         try {

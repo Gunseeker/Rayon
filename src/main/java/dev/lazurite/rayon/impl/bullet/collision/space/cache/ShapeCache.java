@@ -6,6 +6,7 @@ import dev.lazurite.rayon.impl.bullet.collision.space.MinecraftSpace;
 import dev.lazurite.rayon.impl.bullet.collision.space.block.BlockProperty;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
@@ -44,12 +45,13 @@ public final class ShapeCache {
 
     private MinecraftShape voxelShape(BlockState state, Level level, BlockPos position) {
         var voxel = state.getCollisionShape(level, position);
-        if (!voxel.isEmpty()) {
-
-            return MinecraftShape.convex(voxel);
+        if (!voxel.isEmpty() && !Block.isShapeFullBlock(voxel)) {
+            var shape = MinecraftShape.convex(voxel);
+            shape.setMargin(0.006f);
+            return shape;
         }
         if (fallback == null) {
-            fallback = MinecraftShape.convex(new AABB(-0.5, -0.5, -0.5, 0.5, 0.5, 0.5));
+            fallback = MinecraftShape.box(new AABB(-0.5, -0.5, -0.5, 0.5, 0.5, 0.5));
         }
         return fallback;
     }
