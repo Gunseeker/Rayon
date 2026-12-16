@@ -18,7 +18,7 @@ On Windows, use `gradlew.bat`. The distributable JAR is under `build/libs/`. Gam
 
 ## Integrate with another mod
 
-The publication coordinate is `dev.lazurite:rayon-neoforge:1.8.1+1.21.1`. Use a local Maven publication or composite checkout for paired development. The generated binary declares `rayon` as its mod ID and contains the Java binding as a NeoForge Jar-in-Jar dependency with an exact ABI version. Native resources remain in the Rayon JAR and are extracted under the active game directory when Rayon starts. Windows x64 and Linux x64 release natives are included.
+The publication coordinate is `dev.lazurite:rayon-neoforge:1.9.0+1.21.1`. Use a local Maven publication or composite checkout for paired development. The generated binary declares `rayon` as its mod ID and contains the Java binding as a NeoForge Jar-in-Jar dependency with an exact ABI version. Native resources remain in the Rayon JAR and are extracted under the active game directory when Rayon starts. Windows x64 and Linux x64 release natives are included.
 
 The `EntityPhysicsElement`, `EntityRigidBody`, `MinecraftShape`, `Convert`, and collision-event registration surfaces used by Dropz remain in their original Rayon packages. Declare a required Rayon dependency in the consuming mod's metadata. Dropz: Redropped uses the Rayon binary as its Jar-in-Jar input and tests the nested native binding through the packaged mod.
 
@@ -26,7 +26,8 @@ The `EntityPhysicsElement`, `EntityRigidBody`, `MinecraftShape`, `Convert`, and 
 
 - Use `ModelPattern` from `dev.lazurite.rayon.api.model` in place of Transporter's `Pattern`. Quad points are Minecraft `Vec3` values. `MinecraftShape` accepts this type for model-derived shapes.
 - Call `ClientModelCapture.captureGroundItem(ItemStack)` from physical-client code for cached ground-model geometry. Use `ModelPatterns.getItem(Level, Item)` on the server for the base item pattern and retain a fallback body while geometry is missing. Component-driven geometry can differ on the client while stacks of the same item share a server collider.
-- Fast convex bodies use continuous collision detection. Rayon populates the swept terrain snapshot before the first Bullet substep of each game tick.
+- Fast convex bodies use continuous collision detection. Rayon populates the swept terrain snapshot before the first Bullet substep of each game tick. Block updates wake affected bodies and can recover from an overlap with the new voxel geometry.
+- Nearby living entities, boats and minecarts use one-way kinematic proxies for bodies whose physics elements allow vanilla entity collisions. Rayon samples water and can simulate lava for bodies that opt in.
 - Replace Dropz's remaining Toolbox math and tick hooks with JOML, Minecraft vectors, and NeoForge events. Rayon’s typed callback lists retain `.register(listener)`. Simulation steps and collision callbacks run on the physics worker. Keep inventory and entity mutation on the game thread via `getParentExecutor()`.
 - `Rayon.serverHasRayon()` reports the negotiated Rayon movement and property channels on the current client connection. Dropz needs its own capability check for servers with Rayon alone. The NeoForge payloads use protocol version `1`.
 - Entity bodies follow server level visibility and client level join and leave events. First-tracking snapshots are sent to compatible peers, while other peers receive vanilla movement updates. Construct a fresh body when recreating a physics entity in a different level.

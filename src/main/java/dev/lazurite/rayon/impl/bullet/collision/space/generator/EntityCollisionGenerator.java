@@ -77,6 +77,7 @@ public final class EntityCollisionGenerator {
                     entry.body().addCollideWithGroup(ENTITY_GROUP);
                 } else {
                     entry.body().removeCollideWithGroup(ENTITY_GROUP);
+                    entry.body().activate();
                 }
             }
         }
@@ -84,7 +85,7 @@ public final class EntityCollisionGenerator {
         while (stale.hasNext()) {
             var entry = stale.next();
             if (!snapshot.entities().containsKey(entry.getKey())) {
-                space.removeCollisionObject(entry.getValue().body);
+                removeProxy(space, entry.getValue());
                 stale.remove();
             }
         }
@@ -94,7 +95,7 @@ public final class EntityCollisionGenerator {
             var proxy = proxies.get(id);
             if (proxy != null && (!sameSize(proxy.bounds, target)
                     || proxy.bounds.getCenter().distanceToSqr(target.getCenter()) > TELEPORT_DISTANCE_SQUARED)) {
-                space.removeCollisionObject(proxy.body);
+                removeProxy(space, proxy);
                 proxy = null;
             }
             if (proxy == null) {
@@ -116,6 +117,18 @@ public final class EntityCollisionGenerator {
             proxy.bounds = target;
             proxy.nearbyBodies = nearby.bodies();
         });
+    }
+
+    private static void removeProxy(MinecraftSpace space, Proxy proxy) {
+        double top = proxy.bounds.maxY;
+        var support = new AABB(proxy.bounds.minX, top - 0.06, proxy.bounds.minZ,
+                proxy.bounds.maxX, top + 0.06, proxy.bounds.maxZ);
+        space.removeCollisionObject(proxy.body);
+        for (var item : proxy.nearbyBodies) {
+            if (item.isInWorld() && !item.isActive() && item.getCurrentMinecraftBoundingBox().intersects(support)) {
+                item.activate();
+            }
+        }
     }
 
     public void advance(MinecraftSpace space, int substep, int substeps) {
