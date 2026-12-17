@@ -65,6 +65,19 @@ public final class BlockRecovery {
                 new Vector3f(0, 0, (float) (volume.maxZ - bounds.minZ + CLEARANCE)),
                 new Vector3f(0, (float) (volume.minY - bounds.maxY - CLEARANCE), 0)));
         var outward = Convert.toBullet(bounds.getCenter().subtract(volume.getCenter()));
+        if (outward.lengthSquared() > 0.0001f) {
+            var direction = outward.normalize();
+            float distance = Float.POSITIVE_INFINITY;
+            for (var axisExit : exits) {
+                float outwardComponent = axisExit.normalize().dot(direction);
+                if (outwardComponent > 0.05f) {
+                    distance = Math.min(distance, axisExit.length() / outwardComponent);
+                }
+            }
+            if (distance < MAX_DISTANCE) {
+                exits.add(direction.mult(distance));
+            }
+        }
         exits.sort(Comparator.comparingDouble(Vector3f::lengthSquared)
                 .thenComparingDouble(exit -> -exit.dot(outward)));
         for (var exit : exits) {
@@ -88,10 +101,12 @@ public final class BlockRecovery {
             body.setLinearVelocity(velocity.subtractLocal(normal.mult(inward)));
         }
 
-        float speed = 0.65f + Math.min(0.6f, correction);
+        // The relocation clears deep overlap only. Give the drop a separate, retained
+        // exit velocity so floor contacts and friction can settle it in the usual way.
+        float speed = 2.05f + Math.min(1.05f, 1.5f * correction);
         var motion = normal.mult(Math.max(0, speed - Math.max(0, inward)));
-        if (normal.y == 0) {
-            motion.y = Math.min(0.35f, Math.max(0, 0.35f - velocity.y));
+        if (Math.abs(normal.y) < 0.25f) {
+            motion.y += Math.min(0.68f, Math.max(0, 0.68f - velocity.y));
         }
         var offset = outward.subtract(normal.mult(outward.dot(normal)));
         if (normal.y == 0 && offset.lengthSquared() < 0.0001f) {
