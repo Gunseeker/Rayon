@@ -25,8 +25,9 @@ public abstract class ExplosionMixin {
                     body.activate();
                 }
             });
+        } else {
+            entity.setDeltaMovement(velocity);
         }
-        entity.setDeltaMovement(velocity);
     }
 }
 

@@ -128,7 +128,9 @@ public final class ServerEventHandler {
             }
             synchronize(body, TRACKERS.get(entity));
             var location = body.getFrame().getLocation(new Vector3f(), 1.0f);
-            entity.absMoveTo(location.x, location.y, location.z);
+            var velocity = body.getLinearVelocity(new Vector3f());
+            body.getElement().syncPhysicsFrame(new net.minecraft.world.phys.Vec3(location.x, location.y, location.z),
+                    new net.minecraft.world.phys.Vec3(velocity.x / 20.0, velocity.y / 20.0, velocity.z / 20.0));
         }
     }
 

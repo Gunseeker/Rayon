@@ -9,6 +9,8 @@ import dev.lazurite.rayon.impl.bullet.math.PhysicsMath;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -28,9 +30,19 @@ public abstract class EntityMixin {
     }
 
     @Inject(method = "move", at = @At("HEAD"), cancellable = true)
-    public void move(CallbackInfo info) {
-        if (Rayon.isSimulated((Entity) (Object) this)) {
+    public void move(MoverType type, Vec3 movement, CallbackInfo info) {
+        var entity = (Entity) (Object) this;
+        if (Rayon.isSimulated(entity)) {
+            EntityPhysicsElement.get(entity).onVanillaMove(type, movement);
             info.cancel();
+        }
+    }
+
+    @Inject(method = "setDeltaMovement(Lnet/minecraft/world/phys/Vec3;)V", at = @At("HEAD"))
+    private void rayon$observeVelocityChange(Vec3 velocity, CallbackInfo info) {
+        var entity = (Entity) (Object) this;
+        if (entity instanceof EntityPhysicsElement element) {
+            element.onVanillaVelocityChange(entity.getDeltaMovement(), velocity);
         }
     }
 
