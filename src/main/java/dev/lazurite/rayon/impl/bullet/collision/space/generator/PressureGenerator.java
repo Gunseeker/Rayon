@@ -28,9 +28,8 @@ public final class PressureGenerator {
         var rotation = new Quaternion();
         var velocity = new Vector3f();
         var bounds = new BoundingBox();
-        var airForce = new Vector3f();
-        var airNormal = new Vector3f();
-        var airTorque = new Vector3f();
+        Vector3f airNormal = null;
+        Vector3f airTorque = null;
         var water = new LiquidSample();
         var lava = new LiquidSample();
 
@@ -81,6 +80,10 @@ public final class PressureGenerator {
                 applyAirDrag(body, location, rotation, velocity, bounds, exposed * baseDrag);
                 float resistance = Math.max(body.getDownwardAirResistance(), body.getSlowFallingResistance());
                 if (fluttering) {
+                    if (airNormal == null) {
+                        airNormal = new Vector3f();
+                        airTorque = new Vector3f();
+                    }
                     float dt = space.getAccuracy();
                     int thinAxis = bounds.getXExtent() < bounds.getYExtent() && bounds.getXExtent() < bounds.getZExtent()
                             ? 0 : bounds.getYExtent() < bounds.getZExtent() ? 1 : 2;
@@ -90,7 +93,7 @@ public final class PressureGenerator {
                     }
                     resistance *= 1 + aero.orientationDrag() * (airNormal.y - 0.5f);
                     var angular = body.getAngularVelocity(airTorque);
-                    applyFlutter(body, aero, velocity, airNormal, angular, airForce, exposed, dt);
+                    applyFlutter(body, aero, velocity, airNormal, angular, location, exposed, dt);
                 }
                 float target = body.getLevitationSpeed();
                 float acceleration = 0;
@@ -109,7 +112,7 @@ public final class PressureGenerator {
                     acceleration += Math.min(1.55f, 0.30f * horizontalSpeed * airNormal.y) * exposed;
                 }
                 if (acceleration > 0) {
-                    body.applyCentralForce(airForce.set(0, body.getMass() * acceleration, 0));
+                    body.applyCentralForce(location.set(0, body.getMass() * acceleration, 0));
                 }
             }
 
