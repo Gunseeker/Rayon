@@ -1,5 +1,6 @@
 package dev.lazurite.rayon.impl.event.network;
 
+import com.jme3.bullet.collision.Activation;
 import com.jme3.math.Quaternion;
 import com.jme3.math.Vector3f;
 import dev.lazurite.rayon.api.EntityPhysicsElement;
@@ -28,6 +29,8 @@ public final class EntityNetworking {
     public static void register(RegisterPayloadHandlersEvent event) {
         var registrar = event.registrar("1").optional();
         registrar.playBidirectional(Movement.TYPE, Movement.CODEC, EntityNetworking::receiveMovement);
+        registrar.playToClient(RestingPose.TYPE, RestingPose.CODEC,
+                (packet, context) -> applyMovement(packet.movement(), context, true));
         registrar.playToClient(Properties.TYPE, Properties.CODEC, EntityNetworking::receiveProperties);
         registrar.playToServer(ModelPatterns.Upload.TYPE, ModelPatterns.Upload.CODEC, ModelPatterns::receive);
     }
@@ -43,6 +46,10 @@ public final class EntityNetworking {
     }
 
     private static void receiveMovement(Movement packet, IPayloadContext context) {
+        applyMovement(packet, context, false);
+    }
+
+    private static void applyMovement(Movement packet, IPayloadContext context, boolean resting) {
         var player = context.player();
         var level = player.level();
         var entity = level.getEntity(packet.entityId());
@@ -63,9 +70,15 @@ public final class EntityNetworking {
             }
             simulationBody.setPhysicsLocation(Convert.toBullet(packet.location()));
             simulationBody.setPhysicsRotation(Convert.toBullet(new Quaternionf(packet.qx(), packet.qy(), packet.qz(), packet.qw()).normalize()));
-            simulationBody.setLinearVelocity(Convert.toBullet(packet.linearVelocity()));
-            simulationBody.setAngularVelocity(Convert.toBullet(packet.angularVelocity()));
-            simulationBody.activate();
+            if (resting) {
+                simulationBody.setLinearVelocity(Vector3f.ZERO);
+                simulationBody.setAngularVelocity(Vector3f.ZERO);
+                simulationBody.restoreActivationState(Activation.sleeping, 0);
+            } else {
+                simulationBody.setLinearVelocity(Convert.toBullet(packet.linearVelocity()));
+                simulationBody.setAngularVelocity(Convert.toBullet(packet.angularVelocity()));
+                simulationBody.activate();
+            }
         });
     }
 
@@ -148,6 +161,17 @@ public final class EntityNetworking {
             float quaternionLength = qx * qx + qy * qy + qz * qz + qw * qw;
             return Float.isFinite(quaternionLength) && quaternionLength > 1e-8f
                     && finite(location) && finite(linearVelocity) && finite(angularVelocity);
+        }
+    }
+
+    /** Optional channel so peers using the original movement codec can still join. */
+    public record RestingPose(Movement movement) implements CustomPacketPayload {
+        public static final Type<RestingPose> TYPE = new Type<>(Rayon.id("resting_pose"));
+        public static final StreamCodec<FriendlyByteBuf, RestingPose> CODEC = Movement.CODEC.map(RestingPose::new, RestingPose::movement);
+
+        @Override
+        public Type<RestingPose> type() {
+            return TYPE;
         }
     }
 

@@ -137,10 +137,10 @@ public final class ServerEventHandler {
             return;
         }
         boolean active = body.isActive();
-        boolean stopped = tracking.wasActive && !active;
+        boolean changedActivation = active != tracking.wasActive;
         tracking.wasActive = active;
-        var movement = active || stopped || tracking.lastMovement == null ? EntityNetworking.Movement.capture(body) : null;
-        boolean moved = stopped || movement != null && movedSince(tracking.lastMovement, movement);
+        var movement = active || changedActivation || tracking.lastMovement == null ? EntityNetworking.Movement.capture(body) : null;
+        boolean moved = changedActivation || movement != null && movedSince(tracking.lastMovement, movement);
         if (moved) {
             tracking.lastMovement = movement;
         }
@@ -159,11 +159,16 @@ public final class ServerEventHandler {
                 }
                 EntityNetworking.send(player, properties);
             }
-            if (initial || (moved && !player.equals(body.getPriorityPlayer()))) {
+            boolean authoritativeRest = !active && player.connection.hasChannel(EntityNetworking.RestingPose.TYPE);
+            if (initial || (!player.equals(body.getPriorityPlayer()) && (moved || authoritativeRest && propertiesChanged))) {
                 if (movement == null) {
                     movement = EntityNetworking.Movement.capture(body);
                 }
-                EntityNetworking.send(player, movement);
+                if (authoritativeRest) {
+                    EntityNetworking.send(player, new EntityNetworking.RestingPose(movement));
+                } else {
+                    EntityNetworking.send(player, movement);
+                }
             }
             watcher.setValue(false);
         }
