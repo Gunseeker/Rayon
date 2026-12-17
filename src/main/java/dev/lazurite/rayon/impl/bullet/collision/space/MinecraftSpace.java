@@ -429,6 +429,10 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
         if (!managesRestitution(first, second) && !managesRestitution(second, first)) {
             return;
         }
+        if (absorbsImpacts(first) || absorbsImpacts(second)) {
+            ManifoldPoints.setCombinedRestitution(point, 0);
+            return;
+        }
         var a = (PhysicsRigidBody) first;
         var b = (PhysicsRigidBody) second;
         float restitution = Math.max(materialRestitution(first), materialRestitution(second));
@@ -443,6 +447,11 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
         float approachSpeed = -contactVelocity.dot(contactNormal);
         float impactStrength = Math.clamp((approachSpeed - 1.25f) / 2.75f, 0, 1);
         ManifoldPoints.setCombinedRestitution(point, Math.min(restitution, 0.92f) * impactStrength);
+    }
+
+    private static boolean absorbsImpacts(PhysicsCollisionObject object) {
+        return object instanceof TerrainRigidBody terrain && terrain.absorbsImpacts()
+                || object instanceof ElementRigidBody element && element.absorbsImpacts();
     }
 
     private static boolean managesRestitution(PhysicsCollisionObject first, PhysicsCollisionObject second) {

@@ -28,6 +28,9 @@ public final class PressureGenerator {
         var rotation = new Quaternion();
         var velocity = new Vector3f();
         var bounds = new BoundingBox();
+        var airForce = new Vector3f();
+        var airNormal = new Vector3f();
+        var airTorque = new Vector3f();
         var water = new LiquidSample();
         var lava = new LiquidSample();
 
@@ -38,7 +41,8 @@ public final class PressureGenerator {
             var drag = body.getDragType();
             boolean samplesWater = body.isWaterBuoyancyEnabled() || body.isWaterDragEnabled();
             boolean samplesLava = samplesWater && body.isLavaPhysicsEnabled() && cache.hasLava();
-            if (!samplesWater && drag == ElementRigidBody.DragType.NONE) {
+            if (!samplesWater && drag == ElementRigidBody.DragType.NONE && body.getDownwardAirResistance() <= 0
+                    && body.getSlowFallingResistance() <= 0 && body.getLevitationSpeed() <= 0 && body.getAerodynamics() == null) {
                 body.setWaterImmersion(0);
                 body.setLavaImmersion(0);
                 continue;
@@ -71,12 +75,41 @@ public final class PressureGenerator {
             float immersion = waterImmersion + lavaImmersion;
             if (immersion < 1) {
                 float exposed = 1 - immersion;
-                applyAirDrag(body, location, rotation, velocity, bounds, exposed);
-                float airResistance = body.getDownwardAirResistance();
-                if (airResistance > 0 && velocity.y < 0) {
+                var aero = body.getAerodynamics();
+                boolean fluttering = aero != null && exposed > 0.85f && velocity.y < -0.55f;
+                float baseDrag = fluttering && aero.horizontalDrag() < 0 ? 1 + aero.horizontalDrag() : 1;
+                applyAirDrag(body, location, rotation, velocity, bounds, exposed * baseDrag);
+                float resistance = Math.max(body.getDownwardAirResistance(), body.getSlowFallingResistance());
+                if (fluttering) {
                     float dt = space.getAccuracy();
-                    float blend = (float) -Math.expm1(airResistance * velocity.y * exposed * dt);
-                    body.applyCentralForce(new Vector3f(0, -velocity.y * body.getMass() * blend / dt, 0));
+                    int thinAxis = bounds.getXExtent() < bounds.getYExtent() && bounds.getXExtent() < bounds.getZExtent()
+                            ? 0 : bounds.getYExtent() < bounds.getZExtent() ? 1 : 2;
+                    rotation.mult(thinAxis == 0 ? Vector3f.UNIT_X : thinAxis == 1 ? Vector3f.UNIT_Y : Vector3f.UNIT_Z, airNormal);
+                    if (airNormal.y < 0) {
+                        airNormal.negateLocal();
+                    }
+                    resistance *= 1 + aero.orientationDrag() * (airNormal.y - 0.5f);
+                    var angular = body.getAngularVelocity(airTorque);
+                    applyFlutter(body, aero, velocity, airNormal, angular, airForce, exposed, dt);
+                }
+                float target = body.getLevitationSpeed();
+                float acceleration = 0;
+                if (resistance > 0 && velocity.y < 0) {
+                    float dt = space.getAccuracy();
+                    float blend = (float) -Math.expm1(resistance * velocity.y * exposed * dt);
+                    acceleration = -velocity.y * blend / dt;
+                }
+                if (target > 0) {
+                    float lift = Math.max(0, -gravity.y + Math.clamp((target - velocity.y) * 5, -18, 20)) * exposed;
+                    // Use the stronger response when both effects oppose a downward impact.
+                    acceleration = Math.max(acceleration, lift);
+                }
+                if (fluttering && aero.horizontalDrag() < 0 && target == 0) {
+                    float horizontalSpeed = (float) Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z);
+                    acceleration += Math.min(1.55f, 0.30f * horizontalSpeed * airNormal.y) * exposed;
+                }
+                if (acceleration > 0) {
+                    body.applyCentralForce(airForce.set(0, body.getMass() * acceleration, 0));
                 }
             }
 
@@ -89,6 +122,37 @@ public final class PressureGenerator {
                 body.restoreActivationState(activationState, deactivationTime);
             }
         }
+    }
+
+    private static void applyFlutter(ElementRigidBody body, ElementRigidBody.Aerodynamics aero,
+                                     Vector3f velocity, Vector3f normal, Vector3f torque, Vector3f force,
+                                     float exposed, float seconds) {
+        // Airflow redirects part of the descent and a bounded stall torque varies with each body.
+        float phase = body.advanceAerodynamicPhase(aero.period() * seconds);
+        float crosswind = (float) Math.sin(phase);
+        float down = Math.min(-velocity.y, 7);
+        float forward = Math.min(12, (float) Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z));
+        float swirl = aero.sway() * down;
+        float drag = Math.max(0, aero.horizontalDrag());
+        float bank = aero.bank() * (down + 0.24f * forward);
+        float sidewaysX = swirl * (normal.x + 0.44f * crosswind) + bank * normal.x;
+        float sidewaysZ = swirl * (normal.z + 0.44f * (float) Math.cos(phase)) + bank * normal.z;
+        float horizontalSpeedSquared = velocity.x * velocity.x + velocity.z * velocity.z;
+        if (aero.horizontalDrag() < 0 && horizontalSpeedSquared > 2.25f) {
+            // Banking redirects motion across the airflow without powering the forward axis.
+            float along = (sidewaysX * velocity.x + sidewaysZ * velocity.z) / horizontalSpeedSquared;
+            sidewaysX -= along * velocity.x;
+            sidewaysZ -= along * velocity.z;
+        }
+        body.applyCentralForce(force.set(
+                Math.clamp(sidewaysX - velocity.x * drag, -12, 12), 0,
+                Math.clamp(sidewaysZ - velocity.z * drag, -12, 12)).multLocal(body.getMass() * exposed));
+
+        float turn = aero.sway() * exposed * body.getMass() * 0.042f;
+        torque.set(turn * (normal.z - 0.52f * crosswind - 0.17f * torque.x),
+                -turn * 0.06f * torque.y,
+                turn * (-normal.x + 0.52f * (float) Math.cos(phase) - 0.17f * torque.z));
+        body.applyTorque(torque);
     }
 
     private static void sampleLiquids(ChunkCache cache, Vector3f location, Quaternion rotation, BoundingBox bounds,

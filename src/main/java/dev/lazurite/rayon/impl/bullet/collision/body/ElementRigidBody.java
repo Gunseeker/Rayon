@@ -34,6 +34,11 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
     private float waterDisplacementVolume;
     private volatile float waterImmersion;
     private float downwardAirResistance;
+    private float slowFallingResistance;
+    private float levitationSpeed;
+    private Aerodynamics aerodynamics;
+    private float aerodynamicPhase;
+    private boolean absorbsImpacts;
     private float contactRestitution;
     private boolean managesContactRestitution;
     private boolean lavaPhysicsEnabled;
@@ -116,6 +121,46 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
     public void setDownwardAirResistance(float coefficient) {
         downwardAirResistance = coefficient;
     }
+
+    public Aerodynamics getAerodynamics() {
+        return aerodynamics;
+    }
+
+    public void setAerodynamics(Aerodynamics properties) {
+        aerodynamics = properties;
+    }
+
+    public float advanceAerodynamicPhase(float radians) {
+        aerodynamicPhase = (aerodynamicPhase + radians) % ((float) Math.PI * 2);
+        return aerodynamicPhase;
+    }
+
+    public float getSlowFallingResistance() {
+        return slowFallingResistance;
+    }
+
+    public float getLevitationSpeed() {
+        return levitationSpeed;
+    }
+
+    public void setVerticalEffects(float slowFalling, float levitation) {
+        slowFallingResistance = slowFalling;
+        if (levitation > 0 && levitationSpeed == 0 && getWaterImmersion() + getLavaImmersion() < 0.8f) {
+            activate();
+        }
+        levitationSpeed = levitation;
+    }
+
+    public boolean absorbsImpacts() {
+        return absorbsImpacts;
+    }
+
+    public void setAbsorbsImpacts(boolean value) {
+        absorbsImpacts = value;
+        managesContactRestitution |= value;
+    }
+
+    public record Aerodynamics(float orientationDrag, float sway, float bank, float horizontalDrag, float period) {}
 
     /** Requested restitution for impacts against rigid terrain or other elements. */
     public float getContactRestitution() {
