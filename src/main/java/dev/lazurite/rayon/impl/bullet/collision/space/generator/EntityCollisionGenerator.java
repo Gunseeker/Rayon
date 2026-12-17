@@ -33,8 +33,10 @@ public final class EntityCollisionGenerator {
     private static final int CELL_SIZE = 4;
     private static final double TELEPORT_DISTANCE_SQUARED = 1.6 * 1.6;
     private static final float STATIONARY_FRICTION = 0.85f;
+    private static final float STATIONARY_ROLLING_FRICTION = 0.08f;
     private static final float MAX_CONTACT_SPEED = 10f;
     private final Map<Integer, Proxy> proxies = new HashMap<>();
+    private final Map<EntityRigidBody, Vector3f> incomingVelocities = new HashMap<>();
     private final Set<EntityRigidBody> carried = new HashSet<>();
     private final List<PhysicsSweepTestResult> carrySweep = new ArrayList<>();
 
@@ -111,8 +113,11 @@ public final class EntityCollisionGenerator {
             var motion = proxy.to.subtract(proxy.from);
             boolean moving = motion.lengthSquared() > 0.000001f;
             if (moving != proxy.moving) {
-                // Swept carry already supplies traction on a moving top surface.
-                proxy.body.setFriction(moving ? 0 : STATIONARY_FRICTION);
+                // An always-awake kinematic body keeps the native contact island awake.
+                // Reinsert stationary proxies as static support so resting items can sleep.
+                space.removeCollisionObject(proxy.body);
+                proxy.body = new ProxyBody(proxy.shape, proxy, moving, proxy.from);
+                space.addCollisionObject(proxy.body);
             }
             proxy.moving = moving;
             proxy.velocity = moving ? motion.divideLocal(space.getAccuracy() * MinecraftSpace.SUBSTEPS) : Vector3f.ZERO;
@@ -159,6 +164,19 @@ public final class EntityCollisionGenerator {
         }
     }
 
+    public void captureIncomingVelocities() {
+        incomingVelocities.clear();
+        for (var proxy : proxies.values()) {
+            if (proxy.moving) {
+                for (var item : proxy.nearbyBodies) {
+                    if (item.isInWorld()) {
+                        incomingVelocities.computeIfAbsent(item, body -> body.getLinearVelocity(new Vector3f()));
+                    }
+                }
+            }
+        }
+    }
+
     public void contact(PhysicsCollisionEvent event) {
         ProxyBody collider;
         EntityRigidBody receiver;
@@ -189,12 +207,18 @@ public final class EntityCollisionGenerator {
         if (approach <= 0.1f) {
             return;
         }
-        // The solver supplies the normal contact first. Transfer the remaining
-        // speed along the side contact using the measured block-per-second motion.
-        float desiredSpeed = Math.min(MAX_CONTACT_SPEED, approach * 1.4f);
-        float gain = desiredSpeed - receiver.getLinearVelocity(new Vector3f()).dot(normal);
-        if (gain > 0) {
-            receiver.applyCentralImpulse(normal.multLocal(receiver.getMass() * Math.min(gain, MAX_CONTACT_SPEED)));
+        var incoming = incomingVelocities.get(receiver);
+        if (incoming == null) {
+            return;
+        }
+        // Correct the solver's normal response toward the measured contact speed.
+        // Limit any reduction to the native impulse at this contact point.
+        float mass = receiver.getMass();
+        float target = Math.max(incoming.dot(normal), Math.min(MAX_CONTACT_SPEED, approach * 1.4f));
+        float delta = target - receiver.getLinearVelocity(new Vector3f()).dot(normal);
+        delta = Mth.clamp(delta, -event.getAppliedImpulse() / mass, MAX_CONTACT_SPEED);
+        if (Math.abs(delta) > 0.02f) {
+            receiver.applyCentralImpulse(normal.multLocal(mass * delta));
             receiver.activate();
         }
     }
@@ -215,7 +239,8 @@ public final class EntityCollisionGenerator {
             }
             var bounds = body.boundingBox(new BoundingBox());
             double bottom = bounds.getMin(new Vector3f()).y;
-            if (bottom < top - 0.035 || bottom > top + 0.045
+            // Bullet can settle up to a few centimeters into a moving contact manifold.
+            if (bottom < top - 0.06 || bottom > top + 0.045
                     || body.getLinearVelocity(new Vector3f()).lengthSquared() > 4) {
                 continue;
             }
@@ -253,14 +278,27 @@ public final class EntityCollisionGenerator {
     private static final class ProxyBody extends PhysicsRigidBody {
         private final Proxy proxy;
 
-        private ProxyBody(BoxCollisionShape shape, Proxy proxy) {
-            super(shape, 1);
+        private ProxyBody(BoxCollisionShape shape, Proxy proxy, boolean moving, Vector3f position) {
+            super(shape, moving ? 1 : 0);
             this.proxy = proxy;
+            if (moving) {
+                setKinematic(true);
+                setEnableSleep(false);
+            }
+            // Swept carry supplies traction on a moving top.
+            setFriction(moving ? 0 : STATIONARY_FRICTION);
+            setRollingFriction(moving ? 0 : STATIONARY_ROLLING_FRICTION);
+            setRestitution(0);
+            setCollisionGroup(ENTITY_GROUP);
+            // Libbulletjme uses the union of the masks. Only opting-in item bodies list this group.
+            setCollideWithGroups(PhysicsCollisionObject.COLLISION_GROUP_NONE);
+            setPhysicsLocation(position);
         }
     }
 
     private static final class Proxy {
-        private final ProxyBody body;
+        private final BoxCollisionShape shape;
+        private ProxyBody body;
         private AABB bounds;
         private Vector3f from;
         private Vector3f to;
@@ -270,17 +308,9 @@ public final class EntityCollisionGenerator {
 
         private Proxy(AABB bounds) {
             this.bounds = bounds;
-            var shape = new BoxCollisionShape(Convert.toBullet(bounds).getExtent(new Vector3f()));
+            shape = new BoxCollisionShape(Convert.toBullet(bounds).getExtent(new Vector3f()));
             shape.setMargin(0.006f);
-            body = new ProxyBody(shape, this);
-            body.setKinematic(true);
-            body.setEnableSleep(false);
-            body.setFriction(STATIONARY_FRICTION);
-            body.setRestitution(0);
-            body.setCollisionGroup(ENTITY_GROUP);
-            // Libbulletjme uses the union of the two masks. Only opting-in item bodies list ENTITY_GROUP.
-            body.setCollideWithGroups(PhysicsCollisionObject.COLLISION_GROUP_NONE);
-            body.setPhysicsLocation(Convert.toBullet(bounds.getCenter()));
+            body = new ProxyBody(shape, this, false, Convert.toBullet(bounds.getCenter()));
         }
     }
 }

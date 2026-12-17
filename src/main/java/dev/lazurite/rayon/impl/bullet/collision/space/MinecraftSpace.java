@@ -221,6 +221,7 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
                     entityCollisions.advance(this, index, SUBSTEPS);
                     distributeEvents();
                     PhysicsSpaceEvents.STEP.dispatch(listener -> listener.onStep(this));
+                    entityCollisions.captureIncomingVelocities();
                     update(getAccuracy());
                 }
             } finally {
