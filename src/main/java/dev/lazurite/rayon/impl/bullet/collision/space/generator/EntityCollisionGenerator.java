@@ -1,6 +1,7 @@
 package dev.lazurite.rayon.impl.bullet.collision.space.generator;
 
 import com.jme3.bounding.BoundingBox;
+import com.jme3.bullet.collision.PhysicsCollisionEvent;
 import com.jme3.bullet.collision.PhysicsCollisionObject;
 import com.jme3.bullet.collision.PhysicsSweepTestResult;
 import com.jme3.bullet.collision.shapes.ConvexShape;
@@ -31,6 +32,8 @@ public final class EntityCollisionGenerator {
     private static final int ENTITY_GROUP = PhysicsCollisionObject.COLLISION_GROUP_16;
     private static final int CELL_SIZE = 4;
     private static final double TELEPORT_DISTANCE_SQUARED = 1.6 * 1.6;
+    private static final float STATIONARY_FRICTION = 0.85f;
+    private static final float MAX_CONTACT_SPEED = 10f;
     private final Map<Integer, Proxy> proxies = new HashMap<>();
     private final Set<EntityRigidBody> carried = new HashSet<>();
     private final List<PhysicsSweepTestResult> carrySweep = new ArrayList<>();
@@ -105,7 +108,14 @@ public final class EntityCollisionGenerator {
             }
             proxy.from = Convert.toBullet(proxy.bounds.getCenter());
             proxy.to = Convert.toBullet(target.getCenter());
-            proxy.moving = proxy.from.subtract(proxy.to).lengthSquared() > 0.000001f;
+            var motion = proxy.to.subtract(proxy.from);
+            boolean moving = motion.lengthSquared() > 0.000001f;
+            if (moving != proxy.moving) {
+                // Swept carry already supplies traction on a moving top surface.
+                proxy.body.setFriction(moving ? 0 : STATIONARY_FRICTION);
+            }
+            proxy.moving = moving;
+            proxy.velocity = moving ? motion.divideLocal(space.getAccuracy() * MinecraftSpace.SUBSTEPS) : Vector3f.ZERO;
             if (proxy.moving) {
                 var swept = proxy.bounds.minmax(target).inflate(0.035);
                 for (var body : nearby.bodies()) {
@@ -123,6 +133,7 @@ public final class EntityCollisionGenerator {
         double top = proxy.bounds.maxY;
         var support = new AABB(proxy.bounds.minX, top - 0.06, proxy.bounds.minZ,
                 proxy.bounds.maxX, top + 0.06, proxy.bounds.maxZ);
+        proxy.velocity = Vector3f.ZERO;
         space.removeCollisionObject(proxy.body);
         for (var item : proxy.nearbyBodies) {
             if (item.isInWorld() && !item.isActive() && item.getCurrentMinecraftBoundingBox().intersects(support)) {
@@ -145,6 +156,46 @@ public final class EntityCollisionGenerator {
                 carryRestingBodies(space, proxy, previous, new Vector3f(delta.x, 0, delta.z));
             }
             proxy.body.setPhysicsLocation(previous.addLocal(delta));
+        }
+    }
+
+    public void contact(PhysicsCollisionEvent event) {
+        ProxyBody collider;
+        EntityRigidBody receiver;
+        float orientation;
+        if (event.getObjectA() instanceof EntityRigidBody item && event.getObjectB() instanceof ProxyBody proxy) {
+            receiver = item;
+            collider = proxy;
+            orientation = 1;
+        } else if (event.getObjectB() instanceof EntityRigidBody item && event.getObjectA() instanceof ProxyBody proxy) {
+            receiver = item;
+            collider = proxy;
+            orientation = -1;
+        } else {
+            return;
+        }
+        var motion = collider.proxy.velocity;
+        if (!collider.isInWorld() || !receiver.isInWorld() || receiver.isStatic() || motion == Vector3f.ZERO
+                || (receiver.getCollideWithGroups() & ENTITY_GROUP) == 0 || event.getDistance1() > 0.01f) {
+            return;
+        }
+        var normal = event.getNormalWorldOnB(new Vector3f()).multLocal(orientation);
+        if (Math.abs(normal.y) > 0.55f) {
+            return;
+        }
+        normal.y = 0;
+        normal = normal.normalize();
+        float approach = motion.dot(normal);
+        if (approach <= 0.1f) {
+            return;
+        }
+        // The solver supplies the normal contact first. Transfer the remaining
+        // speed along the side contact using the measured block-per-second motion.
+        float desiredSpeed = Math.min(MAX_CONTACT_SPEED, approach * 1.4f);
+        float gain = desiredSpeed - receiver.getLinearVelocity(new Vector3f()).dot(normal);
+        if (gain > 0) {
+            receiver.applyCentralImpulse(normal.multLocal(receiver.getMass() * Math.min(gain, MAX_CONTACT_SPEED)));
+            receiver.activate();
         }
     }
 
@@ -199,11 +250,21 @@ public final class EntityCollisionGenerator {
     public record Interest(EntityRigidBody body, boolean enabled) {}
     public record Nearby(AABB bounds, List<EntityRigidBody> bodies) {}
 
+    private static final class ProxyBody extends PhysicsRigidBody {
+        private final Proxy proxy;
+
+        private ProxyBody(BoxCollisionShape shape, Proxy proxy) {
+            super(shape, 1);
+            this.proxy = proxy;
+        }
+    }
+
     private static final class Proxy {
-        private final PhysicsRigidBody body;
+        private final ProxyBody body;
         private AABB bounds;
         private Vector3f from;
         private Vector3f to;
+        private Vector3f velocity = Vector3f.ZERO;
         private boolean moving;
         private List<EntityRigidBody> nearbyBodies = List.of();
 
@@ -211,12 +272,10 @@ public final class EntityCollisionGenerator {
             this.bounds = bounds;
             var shape = new BoxCollisionShape(Convert.toBullet(bounds).getExtent(new Vector3f()));
             shape.setMargin(0.006f);
-            body = new PhysicsRigidBody(shape, 1);
+            body = new ProxyBody(shape, this);
             body.setKinematic(true);
             body.setEnableSleep(false);
-            // Top contacts use the swept carry path. Friction here would also
-            // drag resting items using Bullet's inferred kinematic velocity.
-            body.setFriction(0);
+            body.setFriction(STATIONARY_FRICTION);
             body.setRestitution(0);
             body.setCollisionGroup(ENTITY_GROUP);
             // Libbulletjme uses the union of the two masks. Only opting-in item bodies list ENTITY_GROUP.

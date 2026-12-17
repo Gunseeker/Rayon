@@ -370,6 +370,8 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
             ElementCollisionEvents.BLOCK_COLLISION.dispatch(listener -> listener.onCollide(body.getElement(), terrain, impulse));
         } else if (event.getObjectA() instanceof ElementRigidBody body && event.getObjectB() instanceof TerrainRigidBody terrain) {
             ElementCollisionEvents.BLOCK_COLLISION.dispatch(listener -> listener.onCollide(body.getElement(), terrain, impulse));
+        } else {
+            entityCollisions.contact(event);
         }
     }
 }
