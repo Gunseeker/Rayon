@@ -1,8 +1,12 @@
 package dev.lazurite.rayon.impl.bullet.collision.space.generator;
 
 import com.jme3.bounding.BoundingBox;
+import com.jme3.bullet.collision.PhysicsSweepTestResult;
 import com.jme3.bullet.collision.shapes.BoxCollisionShape;
+import com.jme3.bullet.collision.shapes.ConvexShape;
 import com.jme3.bullet.objects.PhysicsGhostObject;
+import com.jme3.math.Quaternion;
+import com.jme3.math.Transform;
 import com.jme3.math.Vector3f;
 import dev.lazurite.rayon.impl.bullet.collision.body.ElementRigidBody;
 import dev.lazurite.rayon.impl.bullet.collision.space.MinecraftSpace;
@@ -60,24 +64,46 @@ public final class BlockRecovery {
                 new Vector3f(0, 0, (float) (volume.minZ - bounds.maxZ - CLEARANCE)),
                 new Vector3f(0, 0, (float) (volume.maxZ - bounds.minZ + CLEARANCE)),
                 new Vector3f(0, (float) (volume.minY - bounds.maxY - CLEARANCE), 0)));
-        exits.sort(Comparator.comparingDouble(Vector3f::lengthSquared));
+        var outward = Convert.toBullet(bounds.getCenter().subtract(volume.getCenter()));
+        exits.sort(Comparator.comparingDouble(Vector3f::lengthSquared)
+                .thenComparingDouble(exit -> -exit.dot(outward)));
         for (var exit : exits) {
             if (exit.lengthSquared() > MAX_DISTANCE * MAX_DISTANCE) {
                 break;
             }
             if (clear(space, bounds, occupied, exit) && !hitsAnotherBody(space, body, exit)) {
                 body.setPhysicsLocation(body.getPhysicsLocation(new Vector3f()).addLocal(exit));
-                var velocity = body.getLinearVelocity(new Vector3f());
-                var normal = exit.normalize();
-                float inward = velocity.dot(normal);
-                if (inward < 0) {
-                    body.setLinearVelocity(velocity.subtractLocal(normal.multLocal(inward)));
-                }
-                body.activate();
+                eject(body, exit.normalize(), outward, bounds, exit.length());
                 return;
             }
         }
         // Enclosed bodies stay available to Bullet's ordinary contact solver.
+        body.activate();
+    }
+
+    private static void eject(ElementRigidBody body, Vector3f normal, Vector3f outward, AABB bounds, float correction) {
+        var velocity = body.getLinearVelocity(new Vector3f());
+        float inward = velocity.dot(normal);
+        if (inward < 0) {
+            body.setLinearVelocity(velocity.subtractLocal(normal.mult(inward)));
+        }
+
+        float speed = 0.65f + Math.min(0.6f, correction);
+        var motion = normal.mult(Math.max(0, speed - Math.max(0, inward)));
+        if (normal.y == 0) {
+            motion.y = Math.max(0, 0.35f - velocity.y);
+        }
+        var offset = outward.subtract(normal.mult(outward.dot(normal)));
+        if (normal.y == 0 && offset.lengthSquared() < 0.0001f) {
+            offset.set(0, -1, 0);
+        }
+        float lever = (float) Math.min(0.027, bounds.getSize() * 0.08);
+        var before = body.getAngularVelocity(new Vector3f());
+        body.applyImpulse(motion.multLocal(body.getMass()), offset.normalize().multLocal(lever));
+        var added = body.getAngularVelocity(new Vector3f()).subtractLocal(before);
+        if (added.lengthSquared() > 3.24f) {
+            body.setAngularVelocity(before.addLocal(added.normalize().multLocal(1.8f)));
+        }
         body.activate();
     }
 
@@ -102,9 +128,22 @@ public final class BlockRecovery {
     }
 
     private static boolean hitsAnotherBody(MinecraftSpace space, ElementRigidBody body, Vector3f exit) {
+        var start = body.getPhysicsLocation(new Vector3f());
+        var end = start.add(exit);
+        var rotation = body.getPhysicsRotation(new Quaternion());
+        if (body.getCollisionShape() instanceof ConvexShape shape) {
+            var hits = new ArrayList<PhysicsSweepTestResult>();
+            space.sweepTest(shape, new Transform(start, rotation), new Transform(end, rotation), hits, 0);
+            for (var hit : hits) {
+                if (hit.getCollisionObject() instanceof ElementRigidBody obstacle && obstacle != body
+                        && hit.getHitNormalLocal(new Vector3f()).dot(exit) < -0.001f) {
+                    return true;
+                }
+            }
+        }
         var destination = new PhysicsGhostObject(body.getCollisionShape());
-        destination.setPhysicsLocation(body.getPhysicsLocation(new Vector3f()).addLocal(exit));
-        destination.setPhysicsRotation(body.getPhysicsRotation(new com.jme3.math.Quaternion()));
+        destination.setPhysicsLocation(end);
+        destination.setPhysicsRotation(rotation);
         destination.setCollisionGroup(body.getCollisionGroup());
         destination.setCollideWithGroups(body.getCollideWithGroups());
         boolean[] intersects = {false};
