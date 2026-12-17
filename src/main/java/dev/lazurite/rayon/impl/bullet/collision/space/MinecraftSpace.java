@@ -18,6 +18,7 @@ import dev.lazurite.rayon.impl.bullet.collision.body.TerrainRigidBody;
 import dev.lazurite.rayon.impl.bullet.collision.space.cache.ChunkCache;
 import dev.lazurite.rayon.impl.bullet.collision.space.cache.ShapeCache;
 import dev.lazurite.rayon.impl.bullet.collision.space.generator.EntityCollisionGenerator;
+import dev.lazurite.rayon.impl.bullet.collision.space.generator.PistonCollisionGenerator;
 import dev.lazurite.rayon.impl.bullet.collision.space.generator.BlockRecovery;
 import dev.lazurite.rayon.impl.bullet.collision.space.generator.TerrainGenerator;
 import dev.lazurite.rayon.impl.bullet.collision.space.storage.SpaceStorage;
@@ -58,6 +59,7 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
     private final Set<SectionPos> changedSections = new HashSet<>();
     private final BlockRecovery blockRecovery = new BlockRecovery();
     private final EntityCollisionGenerator entityCollisions = new EntityCollisionGenerator();
+    private final PistonCollisionGenerator pistonCollisions = new PistonCollisionGenerator();
     private PhysicsGhostObject supportProbe;
     private volatile boolean stepping;
     private volatile boolean closed;
@@ -208,6 +210,7 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
         changedSections.clear();
         chunkCache.refreshAll(recoveryBodies);
         var entitySnapshot = entityCollisions.capture(this, bodies);
+        var pistonSnapshot = pistonCollisions.capture(level, bodies);
         useCurrentFrame.run();
         stepping = true;
         thread.execute(() -> {
@@ -216,13 +219,16 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
                     TerrainGenerator.step(this);
                     blockRecovery.resolve(this, updates, recoveryBodies);
                     entityCollisions.prepare(this, entitySnapshot);
+                    pistonCollisions.prepare(this, pistonSnapshot);
                 }
                 for (int index = 0; index < SUBSTEPS && !closed; index++) {
                     entityCollisions.advance(this, index, SUBSTEPS);
+                    pistonCollisions.advance(index, SUBSTEPS, getAccuracy());
                     distributeEvents();
                     PhysicsSpaceEvents.STEP.dispatch(listener -> listener.onStep(this));
                     entityCollisions.captureIncomingVelocities();
                     update(getAccuracy());
+                    pistonCollisions.finishStep();
                 }
             } finally {
                 stepping = false;
@@ -304,7 +310,14 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
         return stepping;
     }
 
+    public void observeMovingPiston(BlockPos blockPos) {
+        pistonCollisions.observe(blockPos);
+    }
+
     public void doBlockUpdate(BlockPos blockPos) {
+        if (level.getBlockState(blockPos).is(net.minecraft.world.level.block.Blocks.MOVING_PISTON)) {
+            observeMovingPiston(blockPos);
+        }
         previousBlockUpdates.add(blockPos.immutable());
         changedSections.add(SectionPos.of(blockPos));
     }

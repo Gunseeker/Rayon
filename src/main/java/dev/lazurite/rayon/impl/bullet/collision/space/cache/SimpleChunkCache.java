@@ -13,6 +13,8 @@ import com.jme3.math.Vector3f;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BubbleColumnBlock;
+import net.minecraft.world.level.block.piston.PistonBaseBlock;
+import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
@@ -43,6 +45,16 @@ public class SimpleChunkCache implements ChunkCache {
     }
 
     private void loadBlockData(BlockPos blockPos, Level level, BlockState blockState) {
+        if (blockState.is(Blocks.MOVING_PISTON)) {
+            space.observeMovingPiston(blockPos);
+            if (level.getBlockEntity(blockPos) instanceof PistonMovingBlockEntity piston && piston.isSourcePiston()
+                    && !piston.isExtending() && piston.getMovedState().getBlock() instanceof PistonBaseBlock) {
+                blockState = piston.getMovedState().setValue(PistonBaseBlock.EXTENDED, true);
+            } else {
+                blockData.remove(blockPos);
+                return;
+            }
+        }
         if (ChunkCache.isValidBlock(blockState, level, blockPos)) {
             blockData.put(blockPos, new BlockData(level, blockPos, blockState,
                     ShapeCache.getShapeFor(blockState, level, blockPos), blockState.getCollisionShape(level, blockPos)));
