@@ -4,15 +4,13 @@ import com.jme3.bounding.BoundingBox;
 import com.jme3.bullet.collision.PhysicsCollisionEvent;
 import com.jme3.bullet.collision.PhysicsCollisionObject;
 import com.jme3.bullet.collision.PhysicsSweepTestResult;
-import com.jme3.bullet.collision.shapes.ConvexShape;
-import com.jme3.bullet.collision.shapes.BoxCollisionShape;
-import com.jme3.bullet.objects.PhysicsRigidBody;
 import com.jme3.math.Quaternion;
 import com.jme3.math.Transform;
+import com.jme3.bullet.collision.shapes.BoxCollisionShape;
+import com.jme3.bullet.objects.PhysicsRigidBody;
 import com.jme3.math.Vector3f;
 import dev.lazurite.rayon.impl.bullet.collision.body.ElementRigidBody;
 import dev.lazurite.rayon.impl.bullet.collision.body.EntityRigidBody;
-import dev.lazurite.rayon.impl.bullet.collision.body.TerrainRigidBody;
 import dev.lazurite.rayon.impl.bullet.collision.space.MinecraftSpace;
 import dev.lazurite.rayon.impl.bullet.math.Convert;
 import net.minecraft.core.BlockPos;
@@ -34,11 +32,13 @@ public final class EntityCollisionGenerator {
     private static final double TELEPORT_DISTANCE_SQUARED = 1.6 * 1.6;
     private static final float STATIONARY_FRICTION = 0.85f;
     private static final float STATIONARY_ROLLING_FRICTION = 0.08f;
-    private static final float MAX_CONTACT_SPEED = 10f;
+    private static final float MAX_CONTACT_SPEED_GAIN = 28f;
+    private static final float SUPPORT_ACCELERATION = 16f;
     private final Map<Integer, Proxy> proxies = new HashMap<>();
     private final Map<EntityRigidBody, Vector3f> incomingVelocities = new HashMap<>();
-    private final Set<EntityRigidBody> carried = new HashSet<>();
-    private final List<PhysicsSweepTestResult> carrySweep = new ArrayList<>();
+    private final Set<EntityRigidBody> supportedThisStep = new HashSet<>();
+    private final List<PhysicsSweepTestResult> sweptContacts = new ArrayList<>();
+    private float substepSeconds;
 
     public Snapshot capture(MinecraftSpace space, List<ElementRigidBody> bodies) {
         var interests = new ArrayList<Interest>();
@@ -59,7 +59,7 @@ public final class EntityCollisionGenerator {
 
             var bounds = body.getCurrentMinecraftBoundingBox();
             var velocity = body.isActive() ? body.getLinearVelocity(new Vector3f()) : Vector3f.ZERO;
-            var reach = bounds.expandTowards(velocity.x * 0.05, velocity.y * 0.05, velocity.z * 0.05).inflate(0.7);
+            var reach = bounds.expandTowards(velocity.x * 0.05, velocity.y * 0.05, velocity.z * 0.05).inflate(1.55);
             var center = bounds.getCenter();
             var cell = new BlockPos(Mth.floor(center.x / CELL_SIZE) * CELL_SIZE,
                     Mth.floor(center.y / CELL_SIZE) * CELL_SIZE, Mth.floor(center.z / CELL_SIZE) * CELL_SIZE);
@@ -72,7 +72,7 @@ public final class EntityCollisionGenerator {
                 }
             }
         }
-        return new Snapshot(interests, entities);
+        return new Snapshot(interests, entities, space.getLevel().getGameTime());
     }
 
     public void prepare(MinecraftSpace space, Snapshot snapshot) {
@@ -120,7 +120,9 @@ public final class EntityCollisionGenerator {
                 space.addCollisionObject(proxy.body);
             }
             proxy.moving = moving;
-            proxy.velocity = moving ? motion.divideLocal(space.getAccuracy() * MinecraftSpace.SUBSTEPS) : Vector3f.ZERO;
+            long elapsed = Math.max(1, snapshot.tick() - proxy.tick);
+            proxy.velocity = moving ? motion.divideLocal(0.05f * elapsed) : Vector3f.ZERO;
+            proxy.tick = snapshot.tick();
             if (proxy.moving) {
                 var swept = proxy.bounds.minmax(target).inflate(0.035);
                 for (var body : nearby.bodies()) {
@@ -148,19 +150,44 @@ public final class EntityCollisionGenerator {
     }
 
     public void advance(MinecraftSpace space, int substep, int substeps) {
-        carried.clear();
+        supportedThisStep.clear();
+        substepSeconds = space.getAccuracy();
         for (var proxy : proxies.values()) {
             if (!proxy.moving) {
                 continue;
             }
             var delta = proxy.to.subtract(proxy.from).divideLocal(substeps);
             var previous = proxy.from.add(delta.mult(substep));
-            // The kinematic setter updates the contact surface immediately. Carry
-            // resting contacts horizontally as well, with a sweep against nearby solids.
-            if (delta.x * delta.x + delta.z * delta.z <= 0.0169f) {
-                carryRestingBodies(space, proxy, previous, new Vector3f(delta.x, 0, delta.z));
+            var next = previous.add(delta);
+            if (delta.lengthSquared() > 0.04f) {
+                sweepFastSideContacts(space, proxy, previous, next);
             }
-            proxy.body.setPhysicsLocation(previous.addLocal(delta));
+            carryContacts(proxy, previous, delta.mult(1f / substepSeconds));
+            proxy.body.setPhysicsLocation(next);
+        }
+    }
+
+    private void sweepFastSideContacts(MinecraftSpace space, Proxy proxy, Vector3f previous, Vector3f next) {
+        sweptContacts.clear();
+        space.sweepTest(proxy.shape, new Transform(previous, Quaternion.IDENTITY), new Transform(next, Quaternion.IDENTITY),
+                sweptContacts, 0);
+        for (var hit : sweptContacts) {
+            if (!(hit.getCollisionObject() instanceof EntityRigidBody body) || body.isStatic()
+                    || (body.getCollideWithGroups() & ENTITY_GROUP) == 0) {
+                continue;
+            }
+            var normal = hit.getHitNormalLocal(new Vector3f()).negateLocal();
+            if (Math.abs(normal.y) > 0.55f) {
+                continue;
+            }
+            normal.y = 0;
+            normal = normal.normalize();
+            float approach = proxy.velocity.dot(normal);
+            float oldSpeed = body.getLinearVelocity(new Vector3f()).dot(normal);
+            if (approach > 0.1f && approach > oldSpeed) {
+                body.applyCentralImpulse(normal.multLocal(body.getMass() * contactGain(proxy, body, approach - oldSpeed)));
+                body.activate();
+            }
         }
     }
 
@@ -214,53 +241,49 @@ public final class EntityCollisionGenerator {
         // Correct the solver's normal response toward the measured contact speed.
         // Limit any reduction to the native impulse at this contact point.
         float mass = receiver.getMass();
-        float target = Math.max(incoming.dot(normal), Math.min(MAX_CONTACT_SPEED, approach * 1.4f));
+        float oldSpeed = incoming.dot(normal);
+        float target = oldSpeed + contactGain(collider.proxy, receiver, approach - oldSpeed);
         float delta = target - receiver.getLinearVelocity(new Vector3f()).dot(normal);
-        delta = Mth.clamp(delta, -event.getAppliedImpulse() / mass, MAX_CONTACT_SPEED);
+        delta = Mth.clamp(delta, -event.getAppliedImpulse() / mass, MAX_CONTACT_SPEED_GAIN);
         if (Math.abs(delta) > 0.02f) {
             receiver.applyCentralImpulse(normal.multLocal(mass * delta));
             receiver.activate();
         }
     }
 
-    private void carryRestingBodies(MinecraftSpace space, Proxy proxy, Vector3f previous, Vector3f motion) {
-        if (motion.lengthSquared() < 0.0000001f) {
-            return;
-        }
-        double top = previous.y + proxy.bounds.getYsize() * 0.5;
-        for (var body : proxy.nearbyBodies) {
-            if (!body.isInWorld() || carried.contains(body) || !(body.getCollisionShape() instanceof ConvexShape shape)) {
-                continue;
-            }
-            var location = body.getPhysicsLocation(new Vector3f());
-            if (Math.abs(location.x - previous.x) > proxy.bounds.getXsize() * 0.5
-                    || Math.abs(location.z - previous.z) > proxy.bounds.getZsize() * 0.5) {
-                continue;
-            }
-            var bounds = body.boundingBox(new BoundingBox());
-            double bottom = bounds.getMin(new Vector3f()).y;
-            // Bullet can settle up to a few centimeters into a moving contact manifold.
-            if (bottom < top - 0.06 || bottom > top + 0.045
-                    || body.getLinearVelocity(new Vector3f()).lengthSquared() > 4) {
-                continue;
-            }
+    private static float contactGain(Proxy proxy, EntityRigidBody item, float closingSpeed) {
+        float restitution = 0.85f * item.getRestitution();
+        float gain = Math.max(0, closingSpeed) * (1 + restitution) * proxy.effectiveMass / (proxy.effectiveMass + item.getMass());
+        return Math.min(gain, MAX_CONTACT_SPEED_GAIN);
+    }
 
-            var rotation = body.getPhysicsRotation(new Quaternion());
-            var destination = location.add(motion);
-            carrySweep.clear();
-            space.sweepTest(shape, new Transform(location, rotation), new Transform(destination, rotation), carrySweep, 0);
-            boolean blocked = false;
-            for (var hit : carrySweep) {
-                var obstacle = hit.getCollisionObject();
-                if (obstacle != body && (obstacle instanceof TerrainRigidBody || obstacle instanceof ElementRigidBody)
-                        && hit.getHitNormalLocal(new Vector3f()).dot(motion) < -0.0001f) {
-                    blocked = true;
-                    break;
-                }
+    private void carryContacts(Proxy proxy, Vector3f previous, Vector3f surfaceVelocity) {
+        double top = previous.y + proxy.bounds.getYsize() * 0.5;
+        double halfX = proxy.bounds.getXsize() * 0.5;
+        double halfZ = proxy.bounds.getZsize() * 0.5;
+        for (var item : proxy.nearbyBodies) {
+            if (!item.isInWorld() || (item.getCollideWithGroups() & ENTITY_GROUP) == 0 || supportedThisStep.contains(item)) {
+                continue;
             }
-            if (!blocked) {
-                body.setPhysicsLocation(destination);
-                carried.add(body);
+            var bounds = item.boundingBox(new BoundingBox());
+            var center = bounds.getCenter(new Vector3f());
+            double gap = center.y - bounds.getYExtent() - top;
+            if (gap < -0.085 || gap > 0.04
+                    || Math.abs(center.x - previous.x) > halfX || Math.abs(center.z - previous.z) > halfZ) {
+                continue;
+            }
+            var velocity = item.getLinearVelocity(new Vector3f());
+            if (Math.abs(velocity.y - proxy.velocity.y) > 0.95f) {
+                continue;
+            }
+            var tangent = new Vector3f(surfaceVelocity.x - velocity.x, 0, surfaceVelocity.z - velocity.z);
+            float slip = tangent.length();
+            if (slip > 0.005f) {
+                // The support window covers Bullet's small contact penetration and
+                // gaps between manifolds. Only a bounded impulse acts on the item.
+                float traction = Math.min(SUPPORT_ACCELERATION * substepSeconds, slip * 0.8f);
+                item.applyCentralImpulse(tangent.multLocal(traction * item.getMass() / slip));
+                supportedThisStep.add(item);
             }
         }
     }
@@ -271,7 +294,7 @@ public final class EntityCollisionGenerator {
                 && Math.abs(first.getZsize() - second.getZsize()) < 0.0001;
     }
 
-    public record Snapshot(List<Interest> interests, Map<Integer, Nearby> entities) {}
+    public record Snapshot(List<Interest> interests, Map<Integer, Nearby> entities, long tick) {}
     public record Interest(EntityRigidBody body, boolean enabled) {}
     public record Nearby(AABB bounds, List<EntityRigidBody> bodies) {}
 
@@ -285,7 +308,7 @@ public final class EntityCollisionGenerator {
                 setKinematic(true);
                 setEnableSleep(false);
             }
-            // Swept carry supplies traction on a moving top.
+            // Measured tangential traction supplies friction on moving tops.
             setFriction(moving ? 0 : STATIONARY_FRICTION);
             setRollingFriction(moving ? 0 : STATIONARY_ROLLING_FRICTION);
             setRestitution(0);
@@ -298,6 +321,8 @@ public final class EntityCollisionGenerator {
 
     private static final class Proxy {
         private final BoxCollisionShape shape;
+        private final float effectiveMass;
+        private long tick;
         private ProxyBody body;
         private AABB bounds;
         private Vector3f from;
@@ -308,6 +333,7 @@ public final class EntityCollisionGenerator {
 
         private Proxy(AABB bounds) {
             this.bounds = bounds;
+            effectiveMass = (float) Mth.clamp(12 + 45 * bounds.getXsize() * bounds.getYsize() * bounds.getZsize(), 12, 350);
             shape = new BoxCollisionShape(Convert.toBullet(bounds).getExtent(new Vector3f()));
             shape.setMargin(0.006f);
             body = new ProxyBody(shape, this, false, Convert.toBullet(bounds.getCenter()));
