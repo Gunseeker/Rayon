@@ -18,7 +18,7 @@ On Windows, use `gradlew.bat`. The distributable JAR is under `build/libs/`. Gam
 
 ## Integrate with another mod
 
-The publication coordinate is `dev.lazurite:rayon-neoforge:1.11.0+1.21.1`. Use a local Maven publication or composite checkout for paired development. The generated binary declares `rayon` as its mod ID and contains the Java binding as a NeoForge Jar-in-Jar dependency with an exact ABI version. Native resources remain in the Rayon JAR and are extracted under the active game directory when Rayon starts. Windows x64 and Linux x64 release natives are included.
+The publication coordinate is `dev.lazurite:rayon-neoforge:1.12.0+1.21.1`. Use a local Maven publication or composite checkout for paired development. The generated binary declares `rayon` as its mod ID and contains the Java binding as a NeoForge Jar-in-Jar dependency with an exact ABI version. Native resources remain in the Rayon JAR and are extracted under the active game directory when Rayon starts. Windows x64 and Linux x64 release natives are included.
 
 The `EntityPhysicsElement`, `EntityRigidBody`, `MinecraftShape`, `Convert`, and collision-event registration surfaces used by Dropz remain in their original Rayon packages. Declare a required Rayon dependency in the consuming mod's metadata. Dropz: Redropped uses the Rayon binary as its Jar-in-Jar input and tests the nested native binding through the packaged mod.
 
