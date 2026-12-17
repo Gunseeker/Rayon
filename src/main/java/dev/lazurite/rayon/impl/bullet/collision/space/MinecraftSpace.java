@@ -3,6 +3,9 @@ package dev.lazurite.rayon.impl.bullet.collision.space;
 import com.jme3.bounding.BoundingBox;
 import com.jme3.bullet.PhysicsSpace;
 import com.jme3.bullet.collision.PhysicsCollisionEvent;
+import com.jme3.bullet.objects.PhysicsRigidBody;
+import com.jme3.bullet.collision.ManifoldPoints;
+import com.jme3.bullet.collision.PersistentManifolds;
 import com.jme3.bullet.collision.PhysicsCollisionListener;
 import com.jme3.bullet.collision.PhysicsCollisionObject;
 import com.jme3.bullet.collision.shapes.BoxCollisionShape;
@@ -60,6 +63,11 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
     private final BlockRecovery blockRecovery = new BlockRecovery();
     private final EntityCollisionGenerator entityCollisions = new EntityCollisionGenerator();
     private final PistonCollisionGenerator pistonCollisions = new PistonCollisionGenerator();
+    private final List<PhysicsCollisionListener> ongoingListeners = new ArrayList<>();
+    private final Vector3f contactVelocity = new Vector3f();
+    private final Vector3f secondContactVelocity = new Vector3f();
+    private final Vector3f contactNormal = new Vector3f();
+    private volatile boolean reportOngoingCollisions;
     private PhysicsGhostObject supportProbe;
     private volatile boolean stepping;
     private volatile boolean closed;
@@ -221,13 +229,18 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
                     entityCollisions.prepare(this, entitySnapshot);
                     pistonCollisions.prepare(this, pistonSnapshot);
                 }
+                boolean dynamicRestitution = bodies.stream().anyMatch(body -> body.isActive() && body.managesContactRestitution());
                 for (int index = 0; index < SUBSTEPS && !closed; index++) {
                     entityCollisions.advance(this, index, SUBSTEPS);
                     pistonCollisions.advance(index, SUBSTEPS, getAccuracy());
                     distributeEvents();
                     PhysicsSpaceEvents.STEP.dispatch(listener -> listener.onStep(this));
                     entityCollisions.captureIncomingVelocities();
-                    update(getAccuracy());
+                    if (dynamicRestitution) {
+                        update(getAccuracy(), maxSubSteps(), false, true, true);
+                    } else {
+                        update(getAccuracy());
+                    }
                     pistonCollisions.finishStep();
                 }
             } finally {
@@ -373,6 +386,67 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
 
     public ModelPatterns getModelPatterns() {
         return modelPatterns;
+    }
+
+    @Override
+    public void onContactStarted(long manifold) {
+        var first = PhysicsCollisionObject.findInstance(PersistentManifolds.getBodyAId(manifold));
+        var second = PhysicsCollisionObject.findInstance(PersistentManifolds.getBodyBId(manifold));
+        for (int i = 0; i < PersistentManifolds.countPoints(manifold); i++) {
+            applyImpactRestitution(first, second, PersistentManifolds.getPointId(manifold, i));
+        }
+        super.onContactStarted(manifold);
+    }
+
+    @Override
+    public synchronized void addOngoingCollisionListener(PhysicsCollisionListener listener) {
+        super.addOngoingCollisionListener(listener);
+        ongoingListeners.add(listener);
+        reportOngoingCollisions = true;
+    }
+
+    @Override
+    public synchronized void removeOngoingCollisionListener(PhysicsCollisionListener listener) {
+        super.removeOngoingCollisionListener(listener);
+        ongoingListeners.remove(listener);
+        reportOngoingCollisions = !ongoingListeners.isEmpty();
+    }
+
+    @Override
+    public void onContactProcessed(PhysicsCollisionObject first, PhysicsCollisionObject second, long point) {
+        applyImpactRestitution(first, second, point);
+        if (reportOngoingCollisions) {
+            super.onContactProcessed(first, second, point);
+        }
+    }
+
+    private void applyImpactRestitution(PhysicsCollisionObject first, PhysicsCollisionObject second, long point) {
+        if (!managesRestitution(first, second) && !managesRestitution(second, first)) {
+            return;
+        }
+        var a = (PhysicsRigidBody) first;
+        var b = (PhysicsRigidBody) second;
+        float restitution = Math.max(materialRestitution(first), materialRestitution(second));
+        if (restitution <= 0) {
+            ManifoldPoints.setCombinedRestitution(point, a.getRestitution() * b.getRestitution());
+            return;
+        }
+        a.getLinearVelocity(contactVelocity).subtractLocal(b.getLinearVelocity(secondContactVelocity));
+        ManifoldPoints.getNormalWorldOnB(point, contactNormal);
+        // Restitution is a per-contact velocity ratio, so even two elastic items
+        // use a single bounded value. Low-speed contacts can settle and sleep.
+        float approachSpeed = -contactVelocity.dot(contactNormal);
+        float impactStrength = Math.clamp((approachSpeed - 1.25f) / 2.75f, 0, 1);
+        ManifoldPoints.setCombinedRestitution(point, Math.min(restitution, 0.92f) * impactStrength);
+    }
+
+    private static boolean managesRestitution(PhysicsCollisionObject first, PhysicsCollisionObject second) {
+        return first instanceof ElementRigidBody element && element.managesContactRestitution()
+                && (second instanceof TerrainRigidBody || second instanceof ElementRigidBody);
+    }
+
+    private static float materialRestitution(PhysicsCollisionObject body) {
+        return body instanceof ElementRigidBody element ? element.getContactRestitution() : 0;
     }
 
     @Override

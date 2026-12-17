@@ -70,7 +70,14 @@ public final class PressureGenerator {
             applyBubbleCurrent(body, velocity.y, water);
             float immersion = waterImmersion + lavaImmersion;
             if (immersion < 1) {
-                applyAirDrag(body, location, rotation, velocity, bounds, 1 - immersion);
+                float exposed = 1 - immersion;
+                applyAirDrag(body, location, rotation, velocity, bounds, exposed);
+                float airResistance = body.getDownwardAirResistance();
+                if (airResistance > 0 && velocity.y < 0) {
+                    float dt = space.getAccuracy();
+                    float blend = (float) -Math.expm1(airResistance * velocity.y * exposed * dt);
+                    body.applyCentralForce(new Vector3f(0, -velocity.y * body.getMass() * blend / dt, 0));
+                }
             }
 
             // Preserving the sleep timer is safe only once fluid support and motion have settled.

@@ -33,6 +33,9 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
     private DragType dragType;
     private float waterDisplacementVolume;
     private volatile float waterImmersion;
+    private float downwardAirResistance;
+    private float contactRestitution;
+    private boolean managesContactRestitution;
     private boolean lavaPhysicsEnabled;
     private volatile float lavaImmersion;
     private BoundingBox currentBoundingBox = new BoundingBox();
@@ -104,6 +107,29 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
 
     public void setTerrainLoadingEnabled(boolean terrainLoading) {
         this.terrainLoading = terrainLoading;
+    }
+
+    public float getDownwardAirResistance() {
+        return downwardAirResistance;
+    }
+
+    public void setDownwardAirResistance(float coefficient) {
+        downwardAirResistance = coefficient;
+    }
+
+    /** Requested restitution for impacts against rigid terrain or other elements. */
+    public float getContactRestitution() {
+        return contactRestitution;
+    }
+
+    public boolean managesContactRestitution() {
+        return managesContactRestitution;
+    }
+
+    public void setContactRestitution(float restitution) {
+        contactRestitution = restitution;
+        // Contacts cached before a profile change still need their ordinary coefficient restored.
+        managesContactRestitution |= restitution > 0;
     }
 
     public float getDragCoefficient() {
