@@ -46,6 +46,7 @@ public final class ModelPatterns {
     };
     private int storedQuads;
     private int blockRevision;
+    private int itemRevision;
 
     public static void setClientCapture(BlockCapture capture) {
         clientCapture = capture;
@@ -86,12 +87,17 @@ public final class ModelPatterns {
         return blockRevision;
     }
 
+    public int getItemRevision() {
+        return itemRevision;
+    }
+
     public void clear() {
         blocks.clear();
         items.clear();
         groundModels.clear();
         storedQuads = 0;
         blockRevision++;
+        itemRevision++;
     }
 
     public static void receive(Upload upload, IPayloadContext context) {
@@ -107,7 +113,7 @@ public final class ModelPatterns {
         if (upload.item()) {
             var id = ResourceLocation.tryParse(upload.key());
             if (id != null) {
-                BuiltInRegistries.ITEM.getOptional(id).ifPresent(item -> patterns.update(patterns.items, item, upload.pattern()));
+                BuiltInRegistries.ITEM.getOptional(id).ifPresent(item -> patterns.updateItem(item, upload.pattern()));
             }
         } else {
             try {
@@ -123,9 +129,10 @@ public final class ModelPatterns {
         }
     }
 
-    private <K> void update(Map<K, ModelPattern> patterns, K key, ModelPattern pattern) {
-        if (canReplace(patterns.get(key), pattern)) {
-            patterns.put(key, pattern);
+    private void updateItem(Item key, ModelPattern pattern) {
+        if (canReplace(items.get(key), pattern)) {
+            items.put(key, pattern);
+            itemRevision++;
         }
     }
 

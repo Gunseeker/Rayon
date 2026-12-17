@@ -12,6 +12,10 @@ public final class PhysicsEvent<T> {
         listeners.add(listener);
     }
 
+    public boolean hasListeners() {
+        return !listeners.isEmpty();
+    }
+
     public void dispatch(Consumer<T> callback) {
         listeners.forEach(callback);
     }

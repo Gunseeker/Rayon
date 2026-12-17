@@ -100,9 +100,16 @@ dependencies {
     serverAdditionalRuntimeClasspath "com.github.stephengold:Libbulletjme:${libbulletjme_version}"
 }
 
+def removeStaleRayonJars = { File directory ->
+    def intended = tasks.named('jar', Jar).get().archiveFileName.get()
+    directory.listFiles()?.findAll { it.isFile() && it.name ==~ /rayon-[0-9].*\.jar/ && it.name != intended }
+            ?.each { java.nio.file.Files.delete(it.toPath()) }
+}
+
 def installGameTestMod = tasks.register('installGameTestMod', Copy) {
     from tasks.named('jar')
     into layout.projectDirectory.dir('run/gametest/mods')
+    doFirst { removeStaleRayonJars(destinationDir) }
 }
 tasks.named('runGameTestServer') {
     dependsOn installGameTestMod
@@ -117,6 +124,7 @@ def prepareClientSmokeWorld = tasks.register('prepareClientSmokeWorld', Copy) {
 def installClientSmokeMod = tasks.register('installClientSmokeMod', Copy) {
     from tasks.named('jar')
     into layout.projectDirectory.dir('run/client-smoke/mods')
+    doFirst { removeStaleRayonJars(destinationDir) }
 }
 tasks.named('runClientSmoke') {
     dependsOn prepareClientSmokeWorld, installClientSmokeMod

@@ -55,6 +55,18 @@ public class SimpleChunkCache implements ChunkCache {
                 return;
             }
         }
+        if (dev.lazurite.rayon.api.event.collision.TerrainImpactEvents.useOutline(blockState)
+                && blockState.getCollisionShape(level, blockPos).isEmpty()) {
+            var outline = blockState.getShape(level, blockPos);
+            if (!outline.isEmpty()) {
+                var previous = blockData.get(blockPos);
+                if (previous == null || previous.blockState() != blockState) {
+                    var shape = new dev.lazurite.rayon.impl.bullet.collision.body.shape.MinecraftShape.TerrainBoxes(outline);
+                    blockData.put(blockPos, new BlockData(level, blockPos, blockState, shape, outline));
+                }
+                return;
+            }
+        }
         if (ChunkCache.isValidBlock(blockState, level, blockPos)) {
             blockData.put(blockPos, new BlockData(level, blockPos, blockState,
                     ShapeCache.getShapeFor(blockState, level, blockPos), blockState.getCollisionShape(level, blockPos)));

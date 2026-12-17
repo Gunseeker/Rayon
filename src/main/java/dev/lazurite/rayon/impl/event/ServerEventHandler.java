@@ -81,6 +81,14 @@ public final class ServerEventHandler {
         }
     }
 
+    /** Call on the owning game thread with a tracked physics entity. */
+    public static void forTrackingPlayers(Entity entity, java.util.function.Consumer<net.minecraft.server.level.ServerPlayer> action) {
+        var tracking = TRACKERS.get(entity);
+        if (tracking != null) {
+            tracking.watchers.keySet().forEach(action);
+        }
+    }
+
     private static void onStartTracking(PlayerEvent.StartTracking event) {
         if (event.getEntity() instanceof ServerPlayer player && !player.isFakePlayer()
                 && player.connection != null && EntityPhysicsElement.is(event.getTarget())) {

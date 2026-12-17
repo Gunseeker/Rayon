@@ -14,6 +14,8 @@ import com.jme3.math.Quaternion;
 import com.jme3.math.Vector3f;
 import dev.lazurite.rayon.api.EntityPhysicsElement;
 import dev.lazurite.rayon.api.event.collision.ElementCollisionEvents;
+import dev.lazurite.rayon.api.event.collision.TerrainImpactEvents;
+import net.minecraft.core.Direction;
 import dev.lazurite.rayon.api.event.collision.PhysicsSpaceEvents;
 import dev.lazurite.rayon.impl.bullet.collision.body.ElementRigidBody;
 import dev.lazurite.rayon.impl.bullet.collision.body.EntityRigidBody;
@@ -397,10 +399,40 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
     public void onContactStarted(long manifold) {
         var first = PhysicsCollisionObject.findInstance(PersistentManifolds.getBodyAId(manifold));
         var second = PhysicsCollisionObject.findInstance(PersistentManifolds.getBodyBId(manifold));
-        for (int i = 0; i < PersistentManifolds.countPoints(manifold); i++) {
-            applyImpactRestitution(first, second, PersistentManifolds.getPointId(manifold, i));
+        int points = PersistentManifolds.countPoints(manifold);
+        for (int i = 0; i < points; i++) {
+            long point = PersistentManifolds.getPointId(manifold, i);
+            applyImpactRestitution(first, second, point);
+            if (i == 0 && isServer()) {
+                if (first instanceof ElementRigidBody body && second instanceof TerrainRigidBody terrain && terrain.tracksImpacts()) {
+                    reportTerrainImpact(body, terrain, point, true);
+                } else if (second instanceof ElementRigidBody body && first instanceof TerrainRigidBody terrain && terrain.tracksImpacts()) {
+                    reportTerrainImpact(body, terrain, point, false);
+                }
+            }
         }
         super.onContactStarted(manifold);
+    }
+
+    private void reportTerrainImpact(ElementRigidBody body, TerrainRigidBody terrain, long point, boolean terrainIsB) {
+        if (ManifoldPoints.getDistance1(point) > 0.06f) {
+            return;
+        }
+        ManifoldPoints.getNormalWorldOnB(point, contactNormal);
+        if (!terrainIsB) {
+            contactNormal.negateLocal();
+        }
+        float speed = -body.getLinearVelocity(contactVelocity).dot(contactNormal);
+        if (speed <= 0.5f) {
+            return;
+        }
+        var face = Direction.getNearest(contactNormal.x, contactNormal.y, contactNormal.z);
+        if (terrainIsB) {
+            ManifoldPoints.getPositionWorldOnB(point, secondContactVelocity);
+        } else {
+            ManifoldPoints.getPositionWorldOnA(point, secondContactVelocity);
+        }
+        TerrainImpactEvents.fire(body, terrain, new net.minecraft.world.phys.Vec3(secondContactVelocity.x, secondContactVelocity.y, secondContactVelocity.z), face, speed);
     }
 
     @Override

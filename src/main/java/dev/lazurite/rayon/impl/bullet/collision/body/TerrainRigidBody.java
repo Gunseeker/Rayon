@@ -12,6 +12,7 @@ public class TerrainRigidBody extends MinecraftRigidBody {
     private final BlockPos blockPos;
     private final BlockState state;
     private final boolean absorbsImpacts;
+    private final boolean tracksImpacts;
 
     public static TerrainRigidBody from(ChunkCache.BlockData blockData) {
         return from(MinecraftSpace.get(blockData.level()), blockData);
@@ -30,12 +31,17 @@ public class TerrainRigidBody extends MinecraftRigidBody {
         super(space, shape);
         this.blockPos = blockPos;
         this.state = blockState;
+        this.tracksImpacts = dev.lazurite.rayon.api.event.collision.TerrainImpactEvents.tracks(blockState);
         var material = BlockProperty.getBlockProperty(blockState.getBlock());
         this.absorbsImpacts = material != null && material.absorbsImpacts();
 
         this.setFriction(friction);
         this.setRestitution(restitution);
         this.setPhysicsLocation(new Vector3f(blockPos.getX() + 0.5f, blockPos.getY() + 0.5f, blockPos.getZ() + 0.5f));
+    }
+
+    public boolean tracksImpacts() {
+        return tracksImpacts;
     }
 
     public boolean absorbsImpacts() {
