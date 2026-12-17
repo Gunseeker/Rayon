@@ -16,8 +16,8 @@ public final class PressureGenerator {
     private static final int SAMPLES_PER_AXIS = 3;
     private static final int SAMPLE_COUNT = SAMPLES_PER_AXIS * SAMPLES_PER_AXIS * SAMPLES_PER_AXIS;
     private static final float MAX_VERTICAL_SWEEP = 4;
-    private static final Liquid WATER = new Liquid(WATER_DENSITY, 6.5f, 15, 6, 8, 1.6f);
-    private static final Liquid LAVA = new Liquid(1700, 28, 145, 27, 16, 0.7f);
+    private static final Liquid WATER = new Liquid(WATER_DENSITY, 6.5f, 15, 5, 1.65f, 6, 8, 1.6f);
+    private static final Liquid LAVA = new Liquid(1700, 28, 145, 8, 1.35f, 27, 16, 0.7f);
 
     private PressureGenerator() {}
 
@@ -182,11 +182,14 @@ public final class PressureGenerator {
             float surfaceContact = 4 * immersion * (1 - immersion);
             float linearRate = liquid.horizontalRate() * immersion;
             var relativeVelocity = sample.flow.mult(liquid.flowSpeed()).subtractLocal(velocity);
-            // Crossing the waterline displaces water. Apply extra resistance to fast
-            // vertical motion and heave, without braking horizontal drift or spin.
+            // Downward entry uses volume-dependent resistance without the surface
+            // stabilization that damps small oscillations and upward heave.
+            float speed = Math.abs(relativeVelocity.y);
+            float entering = Mth.clamp((relativeVelocity.y - 0.9f) / 4, 0, 1);
+            float submergedRate = Mth.lerp(entering, liquid.verticalRate() + 9 * speed,
+                    liquid.entryRate() + liquid.entryDrag() * speed);
             float verticalSurfaceContact = 4 * verticalImmersion * (1 - verticalImmersion);
-            float verticalRate = liquid.verticalRate() * verticalImmersion + 32 * verticalSurfaceContact
-                    + 9 * Math.abs(relativeVelocity.y) * verticalImmersion;
+            float verticalRate = submergedRate * verticalImmersion + 32 * verticalSurfaceContact * (1 - entering);
             float horizontalBlend = (float) -Math.expm1(-linearRate * drag * dt);
             float verticalBlend = (float) -Math.expm1(-verticalRate * drag * dt);
             body.applyCentralForce(relativeVelocity.multLocal(horizontalBlend, verticalBlend, horizontalBlend).multLocal(mass / dt));
@@ -240,8 +243,8 @@ public final class PressureGenerator {
         }
     }
 
-    private record Liquid(float density, float horizontalRate, float verticalRate, float angularRate,
-                          float surfaceAngularRate, float flowSpeed) {}
+    private record Liquid(float density, float horizontalRate, float verticalRate, float entryRate, float entryDrag,
+                          float angularRate, float surfaceAngularRate, float flowSpeed) {}
 
     private static final class LiquidSample {
         private final Vector3f center = new Vector3f();
