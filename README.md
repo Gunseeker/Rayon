@@ -18,7 +18,7 @@ On Windows, use `gradlew.bat`. The distributable JAR is under `build/libs/`. Gam
 
 ## Integrate with another mod
 
-The publication coordinate is `dev.lazurite:rayon-neoforge:1.10.1+1.21.1`. Use a local Maven publication or composite checkout for paired development. The generated binary declares `rayon` as its mod ID and contains the Java binding as a NeoForge Jar-in-Jar dependency with an exact ABI version. Native resources remain in the Rayon JAR and are extracted under the active game directory when Rayon starts. Windows x64 and Linux x64 release natives are included.
+The publication coordinate is `dev.lazurite:rayon-neoforge:1.11.0+1.21.1`. Use a local Maven publication or composite checkout for paired development. The generated binary declares `rayon` as its mod ID and contains the Java binding as a NeoForge Jar-in-Jar dependency with an exact ABI version. Native resources remain in the Rayon JAR and are extracted under the active game directory when Rayon starts. Windows x64 and Linux x64 release natives are included.
 
 The `EntityPhysicsElement`, `EntityRigidBody`, `MinecraftShape`, `Convert`, and collision-event registration surfaces used by Dropz remain in their original Rayon packages. Declare a required Rayon dependency in the consuming mod's metadata. Dropz: Redropped uses the Rayon binary as its Jar-in-Jar input and tests the nested native binding through the packaged mod.
 
@@ -30,7 +30,7 @@ The `EntityPhysicsElement`, `EntityRigidBody`, `MinecraftShape`, `Convert`, and 
 - Nearby living entities, boats and minecarts use one-way kinematic proxies for bodies whose physics elements allow vanilla entity collisions. Moving side contacts transfer measured momentum and top contacts provide traction. Moving piston shapes follow vanilla block progress, with stronger launches from moving slime blocks. Rayon follows fluid entry through the physics step and lets bodies opt in to lava physics.
 - Replace Dropz's remaining Toolbox math and tick hooks with JOML, Minecraft vectors, and NeoForge events. Rayon’s typed callback lists retain `.register(listener)`. Simulation steps and collision callbacks run on the physics worker. Keep inventory and entity mutation on the game thread via `getParentExecutor()`.
 - `Rayon.serverHasRayon()` reports the negotiated Rayon movement and property channels on the current client connection. Dropz needs its own capability check for servers with Rayon alone. The NeoForge payloads use protocol version `1`.
-- Entity bodies follow server level visibility and client level join and leave events. First-tracking snapshots and transitions between rest and motion are sent to compatible peers. Resting snapshots hold the server pose when local support differs. Construct a fresh body when recreating a physics entity in a different level.
+- Entity bodies follow server level visibility and client level join and leave events. First-tracking snapshots and transitions between rest and motion are sent to compatible peers. Resting snapshots hold the server pose when local support differs. Construct a fresh body when recreating a physics entity in a different level. Entity physics elements can publish an updated vanilla frame and accept external motion through the new `EntityPhysicsElement` hooks. Placed-block friction derives from Minecraft's slipperiness where a block has no explicit Rayon material.
 
 ## Provenance
 
