@@ -91,7 +91,7 @@ public final class BlockRecovery {
         float speed = 0.65f + Math.min(0.6f, correction);
         var motion = normal.mult(Math.max(0, speed - Math.max(0, inward)));
         if (normal.y == 0) {
-            motion.y = Math.max(0, 0.35f - velocity.y);
+            motion.y = Math.min(0.35f, Math.max(0, 0.35f - velocity.y));
         }
         var offset = outward.subtract(normal.mult(outward.dot(normal)));
         if (normal.y == 0 && offset.lengthSquared() < 0.0001f) {
