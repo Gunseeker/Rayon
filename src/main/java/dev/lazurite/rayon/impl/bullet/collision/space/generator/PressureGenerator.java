@@ -16,7 +16,7 @@ public final class PressureGenerator {
     private static final int SAMPLES_PER_AXIS = 3;
     private static final int SAMPLE_COUNT = SAMPLES_PER_AXIS * SAMPLES_PER_AXIS * SAMPLES_PER_AXIS;
     private static final Liquid WATER = new Liquid(WATER_DENSITY, 6.5f, 15, 6, 8, 1.6f);
-    private static final Liquid LAVA = new Liquid(1700, 28, 28, 27, 16, 0.7f);
+    private static final Liquid LAVA = new Liquid(1700, 28, 145, 27, 16, 0.7f);
 
     private PressureGenerator() {}
 
@@ -61,13 +61,14 @@ public final class PressureGenerator {
             body.setLavaImmersion(lavaImmersion);
             applyLiquid(body, gravity, velocity, space.getAccuracy(), WATER, waterImmersion, water);
             applyLiquid(body, gravity, velocity, space.getAccuracy(), LAVA, lavaImmersion, lava);
+            applyBubbleCurrent(body, velocity.y, water);
             float immersion = waterImmersion + lavaImmersion;
             if (immersion < 1) {
                 applyAirDrag(body, location, rotation, velocity, bounds, 1 - immersion);
             }
 
             // Preserving the sleep timer is safe only once fluid support and motion have settled.
-            boolean stillFluid = water.flow.lengthSquared() + lava.flow.lengthSquared() < 0.0025f;
+            boolean stillFluid = water.bubbleWeight == 0 && water.flow.lengthSquared() + lava.flow.lengthSquared() < 0.0025f;
             if (immersion == 0 || stillFluid && (body.isWaterBuoyancyEnabled()
                     ? Math.abs(water.buoyantMass + lava.buoyantMass - body.getMass()) < body.getMass() * 0.08f
                     : velocity.lengthSquared() < 0.0025f)) {
@@ -108,7 +109,7 @@ public final class PressureGenerator {
                         if (cell != null) {
                             float overlap = (float) (Math.min(maxY, (double) blockY + cell.height()) - Math.max(minY, blockY));
                             if (overlap > 0) {
-                                sample.add(offset, cell.flow(), overlap / (2 * halfHeight));
+                                sample.add(offset, cell.flow(), overlap / (2 * halfHeight), cell.bubbleDirection());
                             }
                         }
                     }
@@ -151,6 +152,18 @@ public final class PressureGenerator {
         }
     }
 
+    private static void applyBubbleCurrent(ElementRigidBody body, float verticalSpeed, LiquidSample water) {
+        float fraction = water.bubbleWeight / SAMPLE_COUNT;
+        if (fraction == 0) {
+            return;
+        }
+        // Scale by the part of the shape in the column. Momentum from the
+        // upper cells continues into air when the liquid stops applying force.
+        float targetSpeed = fraction > 0 ? 5.4f : -4.2f;
+        float acceleration = Mth.clamp(14 * (targetSpeed - verticalSpeed), -70, 80);
+        body.applyCentralForce(new Vector3f(0, body.getMass() * Math.abs(fraction) * acceleration, 0));
+    }
+
     private static void applyAirDrag(ElementRigidBody body, Vector3f location, Quaternion rotation, Vector3f velocity,
                                      BoundingBox bounds, float exposed) {
         float factor = -0.5f * body.getDragCoefficient() * AIR_DENSITY * exposed;
@@ -185,18 +198,21 @@ public final class PressureGenerator {
         private final Vector3f flow = new Vector3f();
         private float weight;
         private float buoyantMass;
+        private float bubbleWeight;
 
         void clear() {
             center.zero();
             flow.zero();
             weight = 0;
             buoyantMass = 0;
+            bubbleWeight = 0;
         }
 
-        void add(Vector3f point, Vector3f current, float fraction) {
+        void add(Vector3f point, Vector3f current, float fraction, int bubbleDirection) {
             center.addLocal(point.x * fraction, point.y * fraction, point.z * fraction);
             flow.addLocal(current.x * fraction, current.y * fraction, current.z * fraction);
             weight += fraction;
+            bubbleWeight += fraction * bubbleDirection;
         }
     }
 }

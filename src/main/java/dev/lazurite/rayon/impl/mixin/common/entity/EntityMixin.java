@@ -34,6 +34,18 @@ public abstract class EntityMixin {
         }
     }
 
+    @Inject(method = {"onAboveBubbleCol", "onInsideBubbleColumn"}, at = @At("HEAD"), cancellable = true)
+    private void rayon$usePhysicalBubbleCurrent(boolean dragDown, CallbackInfo info) {
+        var entity = (Entity) (Object) this;
+        if (Rayon.isSimulated(entity)) {
+            var body = EntityPhysicsElement.get(entity).getRigidBody();
+            if (body.terrainLoadingEnabled() && (body.isWaterDragEnabled() || body.isWaterBuoyancyEnabled())) {
+                entity.resetFallDistance();
+                info.cancel();
+            }
+        }
+    }
+
     @Inject(method = "saveWithoutId", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;addAdditionalSaveData(Lnet/minecraft/nbt/CompoundTag;)V"))
     public void saveWithoutId(CompoundTag tag, CallbackInfoReturnable<CompoundTag> info) {
         if (EntityPhysicsElement.is((Entity) (Object) this)) {

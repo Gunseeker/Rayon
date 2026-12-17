@@ -50,5 +50,9 @@ public interface ChunkCache {
     boolean retainsTerrain(BlockPos blockPos);
 
     record BlockData(Level level, BlockPos blockPos, BlockState blockState, MinecraftShape shape, VoxelShape voxel) {}
-    record WaterCell(float height, Vector3f flow) {}
+    record WaterCell(float height, Vector3f flow, int bubbleDirection) {
+        public WaterCell(float height, Vector3f flow) {
+            this(height, flow, 0);
+        }
+    }
 }

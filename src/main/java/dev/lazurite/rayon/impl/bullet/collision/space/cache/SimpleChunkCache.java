@@ -11,6 +11,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
 import com.jme3.math.Vector3f;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BubbleColumnBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
@@ -66,9 +68,14 @@ public class SimpleChunkCache implements ChunkCache {
 
             var bounds = rigidBody.getCurrentMinecraftBoundingBox();
             if (!rigidBody.isActive()) {
-                // Retain already loaded collision surfaces without reading terrain or fluids for sleeping bodies.
-                BlockPos.betweenClosedStream(bounds.inflate(0.5)).forEach(pos -> sleepingTerrain.add(pos.asLong()));
-                continue;
+                // Existing fluid support can be replaced with a bubble column while an item rests.
+                boolean inColumn = rigidBody.getWaterImmersion() > 0 && BlockPos.betweenClosedStream(bounds)
+                        .anyMatch(pos -> level.hasChunkAt(pos) && level.getBlockState(pos).is(Blocks.BUBBLE_COLUMN));
+                if (!inColumn) {
+                    BlockPos.betweenClosedStream(bounds.inflate(0.5)).forEach(pos -> sleepingTerrain.add(pos.asLong()));
+                    continue;
+                }
+                rigidBody.activate();
             }
 
             float tickSeconds = space.getAccuracy() * MinecraftSpace.SUBSTEPS;
@@ -91,7 +98,9 @@ public class SimpleChunkCache implements ChunkCache {
 
                 var fluid = blockState.getFluidState();
                 if (fluid.is(FluidTags.WATER)) {
-                    water.put(key, new WaterCell(fluid.getHeight(level, blockPos), Convert.toBullet(fluid.getFlow(level, blockPos))));
+                    int bubble = blockState.is(Blocks.BUBBLE_COLUMN)
+                            ? (blockState.getValue(BubbleColumnBlock.DRAG_DOWN) ? -1 : 1) : 0;
+                    water.put(key, new WaterCell(fluid.getHeight(level, blockPos), Convert.toBullet(fluid.getFlow(level, blockPos)), bubble));
                 } else if (fluid.is(FluidTags.LAVA)) {
                     lava.put(key, new WaterCell(fluid.getHeight(level, blockPos), Convert.toBullet(fluid.getFlow(level, blockPos))));
                 }
