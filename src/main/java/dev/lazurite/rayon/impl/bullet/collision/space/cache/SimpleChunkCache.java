@@ -29,6 +29,7 @@ public class SimpleChunkCache implements ChunkCache {
     private final Long2ObjectMap<WaterCell> lava = new Long2ObjectOpenHashMap<>();
     private final LongSet activePositions = new LongOpenHashSet();
     private final LongSet sleepingTerrain = new LongOpenHashSet();
+    private boolean hasBubbleColumns;
     private int blockRevision;
 
     SimpleChunkCache(MinecraftSpace space) {
@@ -60,6 +61,7 @@ public class SimpleChunkCache implements ChunkCache {
         sleepingTerrain.clear();
         water.clear();
         lava.clear();
+        hasBubbleColumns = false;
 
         for (var rigidBody : space.getRigidBodiesByClass(ElementRigidBody.class)) {
             if (!rigidBody.terrainLoadingEnabled()) {
@@ -100,6 +102,7 @@ public class SimpleChunkCache implements ChunkCache {
                 if (fluid.is(FluidTags.WATER)) {
                     int bubble = blockState.is(Blocks.BUBBLE_COLUMN)
                             ? (blockState.getValue(BubbleColumnBlock.DRAG_DOWN) ? -1 : 1) : 0;
+                    hasBubbleColumns |= bubble != 0;
                     water.put(key, new WaterCell(fluid.getHeight(level, blockPos), Convert.toBullet(fluid.getFlow(level, blockPos)), bubble));
                 } else if (fluid.is(FluidTags.LAVA)) {
                     lava.put(key, new WaterCell(fluid.getHeight(level, blockPos), Convert.toBullet(fluid.getFlow(level, blockPos))));
@@ -128,6 +131,11 @@ public class SimpleChunkCache implements ChunkCache {
     @Override
     public boolean hasWater() {
         return !water.isEmpty();
+    }
+
+    @Override
+    public boolean hasBubbleColumns() {
+        return hasBubbleColumns;
     }
 
     @Override

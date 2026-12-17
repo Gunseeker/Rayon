@@ -15,6 +15,7 @@ public final class PressureGenerator {
     private static final float AIR_DENSITY = 1.225f;
     private static final int SAMPLES_PER_AXIS = 3;
     private static final int SAMPLE_COUNT = SAMPLES_PER_AXIS * SAMPLES_PER_AXIS * SAMPLES_PER_AXIS;
+    private static final float MAX_VERTICAL_SWEEP = 4;
     private static final Liquid WATER = new Liquid(WATER_DENSITY, 6.5f, 15, 6, 8, 1.6f);
     private static final Liquid LAVA = new Liquid(1700, 28, 145, 27, 16, 0.7f);
 
@@ -53,14 +54,19 @@ public final class PressureGenerator {
             water.clear();
             lava.clear();
             if (samplesWater && cache.hasWater() || samplesLava) {
-                sampleLiquids(cache, location, rotation, bounds, water, samplesLava ? lava : null);
+                // The usual water forces use the current pose. Sweep vertical travel only for
+                // bubble currents and lava's vertical resistance, which can start this substep.
+                float travel = samplesLava || cache.hasBubbleColumns()
+                        ? Mth.clamp(velocity.y * space.getAccuracy(), -MAX_VERTICAL_SWEEP, MAX_VERTICAL_SWEEP) : 0;
+                sampleLiquids(cache, location, rotation, bounds, travel, water, samplesLava ? lava : null);
             }
             float waterImmersion = water.weight / SAMPLE_COUNT;
             float lavaImmersion = lava.weight / SAMPLE_COUNT;
+            float lavaVerticalImmersion = Mth.clamp(lava.sweptWeight / SAMPLE_COUNT, 0, 1);
             body.setWaterImmersion(waterImmersion);
             body.setLavaImmersion(lavaImmersion);
-            applyLiquid(body, gravity, velocity, space.getAccuracy(), WATER, waterImmersion, water);
-            applyLiquid(body, gravity, velocity, space.getAccuracy(), LAVA, lavaImmersion, lava);
+            applyLiquid(body, gravity, velocity, space.getAccuracy(), WATER, waterImmersion, waterImmersion, water);
+            applyLiquid(body, gravity, velocity, space.getAccuracy(), LAVA, lavaImmersion, lavaVerticalImmersion, lava);
             applyBubbleCurrent(body, velocity.y, water);
             float immersion = waterImmersion + lavaImmersion;
             if (immersion < 1) {
@@ -68,7 +74,8 @@ public final class PressureGenerator {
             }
 
             // Preserving the sleep timer is safe only once fluid support and motion have settled.
-            boolean stillFluid = water.bubbleWeight == 0 && water.flow.lengthSquared() + lava.flow.lengthSquared() < 0.0025f;
+            boolean stillFluid = water.upwardWeight + water.downwardWeight == 0
+                    && water.flow.lengthSquared() + lava.flow.lengthSquared() < 0.0025f;
             if (immersion == 0 || stillFluid && (body.isWaterBuoyancyEnabled()
                     ? Math.abs(water.buoyantMass + lava.buoyantMass - body.getMass()) < body.getMass() * 0.08f
                     : velocity.lengthSquared() < 0.0025f)) {
@@ -78,7 +85,7 @@ public final class PressureGenerator {
     }
 
     private static void sampleLiquids(ChunkCache cache, Vector3f location, Quaternion rotation, BoundingBox bounds,
-                                      LiquidSample water, LiquidSample lava) {
+                                      float travel, LiquidSample water, LiquidSample lava) {
         var size = bounds.getExtent(new Vector3f()).multLocal(2f / SAMPLES_PER_AXIS);
         var center = rotation.mult(bounds.getCenter(new Vector3f()), new Vector3f());
         var axisX = rotation.mult(new Vector3f(size.x, 0, 0), new Vector3f());
@@ -87,6 +94,11 @@ public final class PressureGenerator {
         var offset = new Vector3f();
         // Smooth the waterline across each projected cell, including the thinnest item models.
         float halfHeight = Math.max(0.025f, 0.5f * (Math.abs(axisX.y) + Math.abs(axisY.y) + Math.abs(axisZ.y)));
+        double sweep = Math.abs(travel);
+        if (sweep < 0.001) {
+            travel = 0;
+            sweep = 0;
+        }
         int middle = SAMPLES_PER_AXIS / 2;
         for (int x = -middle; x <= middle; x++) {
             for (int y = -middle; y <= middle; y++) {
@@ -98,7 +110,9 @@ public final class PressureGenerator {
                     int blockZ = Mth.floor((double) location.z + offset.z);
                     double minY = (double) location.y + offset.y - halfHeight;
                     double maxY = minY + halfHeight * 2;
-                    for (int blockY = Mth.floor(minY); blockY <= Mth.floor(maxY); blockY++) {
+                    double sweptMinY = minY + Math.min(0, travel);
+                    int lastY = Mth.floor(maxY + Math.max(0, travel));
+                    for (int blockY = Mth.floor(sweptMinY); blockY <= lastY; blockY++) {
                         long key = BlockPos.asLong(blockX, blockY, blockZ);
                         var cell = cache.getWaterCell(key);
                         var sample = water;
@@ -106,10 +120,25 @@ public final class PressureGenerator {
                             cell = cache.getLavaCell(key);
                             sample = lava;
                         }
-                        if (cell != null) {
-                            float overlap = (float) (Math.min(maxY, (double) blockY + cell.height()) - Math.max(minY, blockY));
-                            if (overlap > 0) {
-                                sample.add(offset, cell.flow(), overlap / (2 * halfHeight), cell.bubbleDirection());
+                        if (cell == null) {
+                            continue;
+                        }
+                        double top = (double) blockY + cell.height();
+                        float overlap = (float) (Math.min(maxY, top) - Math.max(minY, blockY));
+                        float fraction = Math.max(0, overlap / (2 * halfHeight));
+                        if (fraction > 0) {
+                            sample.add(offset, cell.flow(), fraction);
+                        }
+                        int direction = cell.bubbleDirection();
+                        if (sample == lava || direction != 0) {
+                            float exposure = sweep == 0 ? fraction
+                                    : sweptImmersion(sweptMinY, 2 * halfHeight, sweep, blockY, top);
+                            if (sample == lava) {
+                                lava.sweptWeight += exposure;
+                            } else if (direction > 0) {
+                                water.upwardWeight += exposure;
+                            } else {
+                                water.downwardWeight += exposure;
                             }
                         }
                     }
@@ -118,15 +147,32 @@ public final class PressureGenerator {
         }
     }
 
+    /** Average overlap of the moving sample with one liquid cell over this substep. */
+    private static float sweptImmersion(double start, double height, double travel, double bottom, double top) {
+        double toTop = top - start;
+        double toBottom = bottom - start;
+        double belowTop = overlapIntegral(toTop, height) - overlapIntegral(toTop - travel, height);
+        double belowBottom = overlapIntegral(toBottom, height) - overlapIntegral(toBottom - travel, height);
+        return (float) Mth.clamp((belowTop - belowBottom) / (height * travel), 0, 1);
+    }
+
+    /** Antiderivative of clamp(depth, 0, height). */
+    private static double overlapIntegral(double depth, double height) {
+        double ramp = Mth.clamp(depth, 0, height);
+        return 0.5 * ramp * ramp + height * Math.max(0, depth - height);
+    }
+
     private static void applyLiquid(ElementRigidBody body, Vector3f gravity, Vector3f velocity, float dt,
-                                    Liquid liquid, float immersion, LiquidSample sample) {
-        if (immersion <= 0) {
+                                    Liquid liquid, float immersion, float verticalImmersion, LiquidSample sample) {
+        if (immersion <= 0 && verticalImmersion <= 0) {
             return;
         }
-        sample.center.divideLocal(sample.weight);
-        sample.flow.divideLocal(sample.weight);
+        if (immersion > 0) {
+            sample.center.divideLocal(sample.weight);
+            sample.flow.divideLocal(sample.weight);
+        }
         float mass = body.getMass();
-        if (body.isWaterBuoyancyEnabled()) {
+        if (immersion > 0 && body.isWaterBuoyancyEnabled()) {
             // Limit the initial acceleration of exceptionally light shapes on water entry.
             sample.buoyantMass = Math.min(liquid.density() * body.getWaterDisplacementVolume(), 4 * mass) * immersion;
             body.applyForce(gravity.mult(-sample.buoyantMass), sample.center);
@@ -138,7 +184,9 @@ public final class PressureGenerator {
             var relativeVelocity = sample.flow.mult(liquid.flowSpeed()).subtractLocal(velocity);
             // Crossing the waterline displaces water. Apply extra resistance to fast
             // vertical motion and heave, without braking horizontal drift or spin.
-            float verticalRate = liquid.verticalRate() * immersion + 32 * surfaceContact + 9 * Math.abs(relativeVelocity.y) * immersion;
+            float verticalSurfaceContact = 4 * verticalImmersion * (1 - verticalImmersion);
+            float verticalRate = liquid.verticalRate() * verticalImmersion + 32 * verticalSurfaceContact
+                    + 9 * Math.abs(relativeVelocity.y) * verticalImmersion;
             float horizontalBlend = (float) -Math.expm1(-linearRate * drag * dt);
             float verticalBlend = (float) -Math.expm1(-verticalRate * drag * dt);
             body.applyCentralForce(relativeVelocity.multLocal(horizontalBlend, verticalBlend, horizontalBlend).multLocal(mass / dt));
@@ -146,22 +194,24 @@ public final class PressureGenerator {
             // Buoyancy supplies the righting torque. Extra resistance at the waterline
             // damps rocking after the item rises while leaving submerged spin intact longer.
             float angularRate = liquid.angularRate() * immersion + liquid.surfaceAngularRate() * surfaceContact;
-            var angularVelocity = body.getAngularVelocity(new Vector3f());
-            angularVelocity.multLocal((float) Math.exp(-angularRate * drag * dt));
-            body.setAngularVelocity(angularVelocity);
+            if (angularRate > 0) {
+                var angularVelocity = body.getAngularVelocity(new Vector3f());
+                angularVelocity.multLocal((float) Math.exp(-angularRate * drag * dt));
+                body.setAngularVelocity(angularVelocity);
+            }
         }
     }
 
     private static void applyBubbleCurrent(ElementRigidBody body, float verticalSpeed, LiquidSample water) {
-        float fraction = water.bubbleWeight / SAMPLE_COUNT;
-        if (fraction == 0) {
+        if (water.upwardWeight + water.downwardWeight == 0) {
             return;
         }
-        // Scale by the part of the shape in the column. Momentum from the
-        // upper cells continues into air when the liquid stops applying force.
-        float targetSpeed = fraction > 0 ? 5.4f : -4.2f;
-        float acceleration = Mth.clamp(14 * (targetSpeed - verticalSpeed), -70, 80);
-        body.applyCentralForce(new Vector3f(0, body.getMass() * Math.abs(fraction) * acceleration, 0));
+        // Each current transfers momentum to its share of the item. Crossing the
+        // seam between opposing columns does not disable their resistance.
+        float upward = Mth.clamp(14 * (5.4f - verticalSpeed), -70, 80);
+        float downward = Mth.clamp(14 * (-4.2f - verticalSpeed), -70, 80);
+        float acceleration = (water.upwardWeight * upward + water.downwardWeight * downward) / SAMPLE_COUNT;
+        body.applyCentralForce(new Vector3f(0, body.getMass() * acceleration, 0));
     }
 
     private static void applyAirDrag(ElementRigidBody body, Vector3f location, Quaternion rotation, Vector3f velocity,
@@ -198,21 +248,24 @@ public final class PressureGenerator {
         private final Vector3f flow = new Vector3f();
         private float weight;
         private float buoyantMass;
-        private float bubbleWeight;
+        private float sweptWeight;
+        private float upwardWeight;
+        private float downwardWeight;
 
         void clear() {
             center.zero();
             flow.zero();
             weight = 0;
             buoyantMass = 0;
-            bubbleWeight = 0;
+            sweptWeight = 0;
+            upwardWeight = 0;
+            downwardWeight = 0;
         }
 
-        void add(Vector3f point, Vector3f current, float fraction, int bubbleDirection) {
+        void add(Vector3f point, Vector3f current, float fraction) {
             center.addLocal(point.x * fraction, point.y * fraction, point.z * fraction);
             flow.addLocal(current.x * fraction, current.y * fraction, current.z * fraction);
             weight += fraction;
-            bubbleWeight += fraction * bubbleDirection;
         }
     }
 }

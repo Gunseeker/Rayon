@@ -42,6 +42,9 @@ public interface ChunkCache {
     List<BlockData> getBlockData();
     Optional<BlockData> getBlockData(BlockPos blockPos);
     boolean hasWater();
+    default boolean hasBubbleColumns() {
+        return hasWater();
+    }
     WaterCell getWaterCell(long position);
     boolean hasLava();
     WaterCell getLavaCell(long position);
