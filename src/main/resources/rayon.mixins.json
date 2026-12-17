@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "common.LevelMixin",
+    "common.PistonMovingBlockEntityMixin",
     "common.entity.EntityMixin",
     "common.entity.EntityTrackerEntryMixin",
     "common.entity.ServerEntityLifecycleMixin",

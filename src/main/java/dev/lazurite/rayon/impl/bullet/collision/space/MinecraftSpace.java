@@ -323,6 +323,11 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
         return stepping;
     }
 
+    /** Align a rendered drop with the same piston progress used by Minecraft's block renderer. */
+    public Vector3f getPistonRenderOffset(ElementRigidBody body, Vector3f location, Quaternion rotation, float partialTick) {
+        return pistonCollisions.getRenderOffset(level, body, location, rotation, partialTick);
+    }
+
     public void observeMovingPiston(BlockPos blockPos) {
         pistonCollisions.observe(blockPos);
     }

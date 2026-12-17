@@ -3,6 +3,7 @@ package dev.lazurite.rayon.impl.bullet.collision.space.generator;
 import com.jme3.bounding.BoundingBox;
 import com.jme3.bullet.objects.PhysicsRigidBody;
 import com.jme3.math.Vector3f;
+import com.jme3.math.Quaternion;
 import dev.lazurite.rayon.impl.bullet.collision.body.ElementRigidBody;
 import dev.lazurite.rayon.impl.bullet.collision.body.shape.MinecraftShape;
 import dev.lazurite.rayon.impl.bullet.collision.space.MinecraftSpace;
@@ -63,6 +64,40 @@ public final class PistonCollisionGenerator {
         return motions;
     }
 
+    public Vector3f getRenderOffset(Level level, ElementRigidBody body, Vector3f location,
+                                    Quaternion rotation, float partialTick) {
+        if (knownPistons.isEmpty()) {
+            return Vector3f.ZERO;
+        }
+        var bounds = Convert.toMinecraft(body.getCollisionShape().boundingBox(location, rotation, new BoundingBox()));
+        var correction = new Vector3f();
+        // A render frame can see vanilla's next animation interval before the worker has published it.
+        var search = bounds.inflate(1.05);
+        var first = BlockPos.containing(search.minX, search.minY, search.minZ);
+        var last = BlockPos.containing(search.maxX, search.maxY, search.maxZ);
+        for (var pos : BlockPos.betweenClosed(first, last)) {
+            if (!knownPistons.contains(pos) || !(level.getBlockEntity(pos) instanceof PistonMovingBlockEntity piston)
+                    || !piston.isExtending() || piston.getMovedState().is(Blocks.SLIME_BLOCK)) {
+                continue;
+            }
+            var facing = piston.getDirection();
+            var direction = new Vector3f(facing.getStepX(), facing.getStepY(), facing.getStepZ());
+            var shape = movingState(piston).getCollisionShape(level, pos);
+            double near = -front(bounds, direction.negate());
+            for (var box : shape.toAabbs()) {
+                var firstFace = box.move(pos).move(-direction.x, -direction.y, -direction.z);
+                var face = box.move(pos).move(piston.getXOff(partialTick), piston.getYOff(partialTick), piston.getZOff(partialTick));
+                if (face.minmax(firstFace).inflate(0.025).intersects(bounds) && near >= front(firstFace, direction) - 0.11) {
+                    float gap = (float) (front(face, direction) - near);
+                    if (gap > 0 && gap < 1.12f) {
+                        correction.addLocal(direction.mult(Math.max(0, gap - correction.dot(direction))));
+                    }
+                }
+            }
+        }
+        return correction;
+    }
+
     private static BlockState movingState(PistonMovingBlockEntity piston) {
         if (!piston.isSourcePiston()) {
             return piston.getMovedState();
@@ -98,8 +133,12 @@ public final class PistonCollisionGenerator {
         while (stale.hasNext()) {
             var entry = stale.next();
             if (!seen.contains(entry.getKey())) {
-                space.removeCollisionObject(entry.getValue());
-                entry.getValue().motion.nearby().forEach(ElementRigidBody::activate);
+                var surface = entry.getValue();
+                space.removeCollisionObject(surface);
+                if (surface.release != null) {
+                    surface.driven.forEach(item -> stopItem(item, surface.release));
+                }
+                surface.motion.nearby().forEach(ElementRigidBody::activate);
                 stale.remove();
             }
         }
@@ -115,15 +154,13 @@ public final class PistonCollisionGenerator {
                 var direction = translation.normalize();
                 float speed = translation.length() / seconds;
                 pushAlongFace(surface, previous, translation, direction, seconds, speed);
-                if (step == substeps - 1 && motion.finishing()) {
-                    var stop = new Stop(direction, 0.18f * speed, 1.24f * speed);
-                    for (var item : surface.driven) {
-                        if (item.isInWorld() && !item.isStatic()) {
-                            stopping.put(item, stop);
-                        }
-                    }
-                    surface.driven.clear();
+                surface.release = new Stop(direction, 0.18f * speed, 1.24f * speed);
+            }
+            if (step == substeps - 1 && motion.finishing() && surface.release != null) {
+                for (var item : surface.driven) {
+                    stopping.put(item, surface.release);
                 }
+                surface.driven.clear();
             }
             surface.setPhysicsLocation(previous.addLocal(translation));
         }
@@ -170,15 +207,18 @@ public final class PistonCollisionGenerator {
     }
 
     public void finishStep() {
-        stopping.forEach((item, stop) -> {
-            var velocity = item.getLinearVelocity(new Vector3f());
-            float speed = velocity.dot(stop.direction());
-            // Bleed off the motion of an item driven by the stopping face.
-            // Preserve rest-of-world impulses that already exceed the drive speed.
-            if (speed > stop.releaseSpeed() && speed < stop.maxDrivenSpeed()) {
-                item.applyCentralImpulse(stop.direction().mult((stop.releaseSpeed() - speed) * item.getMass()));
-            }
-        });
+        stopping.forEach(PistonCollisionGenerator::stopItem);
+    }
+
+    private static void stopItem(ElementRigidBody item, Stop stop) {
+        if (!item.isInWorld() || item.isStatic()) {
+            return;
+        }
+        float speed = item.getLinearVelocity(new Vector3f()).dot(stop.direction());
+        // Preserve impulses that already exceed the drive speed.
+        if (speed > stop.releaseSpeed() && speed < stop.maxDrivenSpeed()) {
+            item.applyCentralImpulse(stop.direction().mult((stop.releaseSpeed() - speed) * item.getMass()));
+        }
     }
 
     private record Stop(Vector3f direction, float releaseSpeed, float maxDrivenSpeed) {}
@@ -192,6 +232,7 @@ public final class PistonCollisionGenerator {
         private final List<AABB> parts;
         private final Set<ElementRigidBody> driven = new HashSet<>();
         private Motion motion;
+        private Stop release;
 
         private Surface(Motion motion) {
             super(new MinecraftShape.TerrainBoxes(motion.shape()), 1);
