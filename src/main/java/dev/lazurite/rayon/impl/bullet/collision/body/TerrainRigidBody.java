@@ -18,7 +18,9 @@ public class TerrainRigidBody extends MinecraftRigidBody {
 
     public static TerrainRigidBody from(MinecraftSpace space, ChunkCache.BlockData blockData) {
         final var blockProperty = BlockProperty.getBlockProperty(blockData.blockState().getBlock());
-        final var friction = blockProperty == null ? 0.75f : blockProperty.friction();
+        final var friction = blockProperty == null
+                ? BlockProperty.frictionFor(blockData.blockState().getFriction(blockData.level(), blockData.blockPos(), null))
+                : blockProperty.friction();
         final var restitution = blockProperty == null ? 0.25f : blockProperty.restitution();
         return new TerrainRigidBody(space, blockData.shape(), blockData.blockPos(), blockData.blockState(), friction, restitution);
     }

@@ -1,5 +1,6 @@
 package dev.lazurite.rayon.impl.bullet.collision.space.block;
 
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 
@@ -10,8 +11,7 @@ public record BlockProperty (float friction, float restitution, boolean collidab
     private static final Map<Block, BlockProperty> blockProperties = new ConcurrentHashMap<>();
 
     static {
-        BlockProperty.addBlockProperty(Blocks.ICE, 0.05f, 0.25f, true, true);
-        BlockProperty.addBlockProperty(Blocks.SLIME_BLOCK, 3.0f, 3.0f, true, true);
+        BlockProperty.addBlockProperty(Blocks.SLIME_BLOCK, 3.0f, 0.96f, true, true);
         BlockProperty.addBlockProperty(Blocks.HONEY_BLOCK, 3.0f, 0.25f, true, true);
         BlockProperty.addBlockProperty(Blocks.SOUL_SAND, 3.0f, 0.25f, true, true);
         BlockProperty.addBlockProperty(Blocks.LECTERN, 0.75f, 0.25f, true, false);
@@ -20,6 +20,17 @@ public record BlockProperty (float friction, float restitution, boolean collidab
 
     public static void addBlockProperty(Block block, float friction, float restitution, boolean collidable, boolean isFullBlock) {
         blockProperties.put(block, new BlockProperty(Math.max(friction, 0.0f), Math.max(restitution, 0.0f), collidable, isFullBlock));
+    }
+
+    /** Translate the slippery end of Minecraft's velocity multiplier into Bullet's friction. */
+    public static float frictionFor(float slipperiness) {
+        if (slipperiness <= 0.8f) {
+            return 0.75f;
+        }
+        if (slipperiness < 0.98f) {
+            return Mth.clampedMap(slipperiness, 0.8f, 0.98f, 0.75f, 0.05f);
+        }
+        return Mth.clampedMap(slipperiness, 0.98f, 0.989f, 0.05f, 0.025f);
     }
 
     public static BlockProperty getBlockProperty(Block block) {
