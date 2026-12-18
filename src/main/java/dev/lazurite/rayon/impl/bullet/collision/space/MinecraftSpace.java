@@ -405,6 +405,7 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
             long point = PersistentManifolds.getPointId(manifold, i);
             applyImpactRestitution(first, second, point);
             if (i == 0 && isServer()) {
+                entityCollisions.impactStarted(first, second, point);
                 if (first instanceof ElementRigidBody body && second instanceof TerrainRigidBody terrain && terrain.tracksImpacts()) {
                     reportTerrainImpact(body, terrain, point, true);
                 } else if (second instanceof ElementRigidBody body && first instanceof TerrainRigidBody terrain && terrain.tracksImpacts()) {

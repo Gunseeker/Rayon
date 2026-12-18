@@ -154,7 +154,9 @@ public final class PistonCollisionGenerator {
                 var direction = translation.normalize();
                 float speed = translation.length() / seconds;
                 pushAlongFace(surface, previous, translation, direction, seconds, speed);
-                surface.release = new Stop(direction, 0.18f * speed, 1.24f * speed);
+                boolean slime = surface.state.is(Blocks.SLIME_BLOCK);
+                surface.release = new Stop(direction, slime ? Math.min(20, 1.55f * speed) : 0.18f * speed,
+                        slime ? Math.min(20, 1.55f * speed) + 1 : 1.24f * speed, slime);
             }
             if (step == substeps - 1 && motion.finishing() && surface.release != null) {
                 for (var item : surface.driven) {
@@ -189,12 +191,13 @@ public final class PistonCollisionGenerator {
             }
             float speed = item.getLinearVelocity(new Vector3f()).dot(direction);
             float required = Math.min(pistonSpeed, advance / seconds);
-            float target = slime ? Math.min(20, Math.max(required, 1.55f * pistonSpeed)) : required;
+            float time = item.getTimeScale();
+            float target = slime ? Math.min(20, Math.max(required, 1.55f * pistonSpeed * time)) : required;
             if (target > speed) {
                 item.applyCentralImpulse(direction.mult(item.getMass() * (target - speed)));
                 item.activate();
             }
-            if (!slime && speed <= pistonSpeed * 1.24f) {
+            if (!slime && speed <= pistonSpeed * 1.24f || slime && time != 1 && speed <= 1.55f * pistonSpeed) {
                 surface.driven.add(item);
             }
         }
@@ -216,12 +219,12 @@ public final class PistonCollisionGenerator {
         }
         float speed = item.getLinearVelocity(new Vector3f()).dot(stop.direction());
         // Preserve impulses that already exceed the drive speed.
-        if (speed > stop.releaseSpeed() && speed < stop.maxDrivenSpeed()) {
+        if (speed < stop.maxDrivenSpeed() && (stop.slime() ? speed > 0 : speed > stop.releaseSpeed())) {
             item.applyCentralImpulse(stop.direction().mult((stop.releaseSpeed() * item.getTimeScale() - speed) * item.getMass()));
         }
     }
 
-    private record Stop(Vector3f direction, float releaseSpeed, float maxDrivenSpeed) {}
+    private record Stop(Vector3f direction, float releaseSpeed, float maxDrivenSpeed, boolean slime) {}
 
     public record Motion(BlockPos position, BlockState state, VoxelShape shape, Vector3f from, Vector3f to,
                          List<ElementRigidBody> nearby, boolean finishing) {}

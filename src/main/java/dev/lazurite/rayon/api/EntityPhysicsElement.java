@@ -37,6 +37,8 @@ public interface EntityPhysicsElement extends PhysicsElement<Entity> {
 
     default void onVanillaMove(MoverType type, Vec3 movement) {}
 
+    default boolean reportsVanillaEntityImpacts() { return false; }
+
     default boolean skipVanillaEntityCollisions() {
         return false;
     }

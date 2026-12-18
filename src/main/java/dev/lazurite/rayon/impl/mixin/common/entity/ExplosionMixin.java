@@ -21,7 +21,7 @@ public abstract class ExplosionMixin {
             var impulse = Convert.toBullet(velocity.subtract(entity.getDeltaMovement()));
             body.getSpace().getWorkerThread().execute(() -> {
                 if (body.isInWorld()) {
-                    body.applyCentralImpulse(impulse.multLocal(body.getMass() * 100f));
+                    body.applyCentralImpulse(impulse.multLocal(body.getMass() * 100f * body.getTimeScale()));
                     body.activate();
                 }
             });

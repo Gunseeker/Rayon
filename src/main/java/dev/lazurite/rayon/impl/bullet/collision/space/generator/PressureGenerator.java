@@ -122,11 +122,12 @@ public final class PressureGenerator {
             }
 
             // Preserving the sleep timer is safe only once fluid support and motion have settled.
-            boolean stillFluid = water.upwardWeight + water.downwardWeight == 0
+            boolean stillFluid = (body.hasUpwardBubblePropulsion() ? water.upwardWeight : 0) + water.downwardWeight == 0
                     && water.flow.lengthSquared() + lava.flow.lengthSquared() < 0.0025f;
-            if (immersion == 0 || stillFluid && (body.isWaterBuoyancyEnabled()
-                    ? Math.abs(water.buoyantMass + lava.buoyantMass - body.getMass()) < body.getMass() * 0.08f
-                    : velocity.lengthSquared() < 0.0025f)) {
+            boolean stillInLiquid = velocity.lengthSquared() < 0.0025f;
+            boolean balanced = body.isWaterBuoyancyEnabled()
+                    && Math.abs(water.buoyantMass + lava.buoyantMass - body.getMass()) < body.getMass() * 0.08f;
+            if (immersion == 0 || stillFluid && (balanced || stillInLiquid)) {
                 body.restoreActivationState(activationState, deactivationTime);
             }
         }

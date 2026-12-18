@@ -2,6 +2,9 @@ package dev.lazurite.rayon.impl.bullet.collision.space.generator;
 
 import com.jme3.bounding.BoundingBox;
 import com.jme3.bullet.collision.PhysicsCollisionEvent;
+import com.jme3.bullet.collision.ManifoldPoints;
+import dev.lazurite.rayon.api.event.collision.VanillaImpactEvents;
+import net.minecraft.world.phys.Vec3;
 import com.jme3.bullet.collision.PhysicsCollisionObject;
 import com.jme3.bullet.collision.PhysicsSweepTestResult;
 import com.jme3.math.Quaternion;
@@ -39,6 +42,8 @@ public final class EntityCollisionGenerator {
     private final Set<EntityRigidBody> supportedThisStep = new HashSet<>();
     private final List<PhysicsSweepTestResult> sweptContacts = new ArrayList<>();
     private float substepSeconds;
+    private final Vector3f impactNormal = new Vector3f();
+    private final Vector3f impactVelocity = new Vector3f();
 
     public Snapshot capture(MinecraftSpace space, List<ElementRigidBody> bodies) {
         var interests = new ArrayList<Interest>();
@@ -104,7 +109,7 @@ public final class EntityCollisionGenerator {
                 proxy = null;
             }
             if (proxy == null) {
-                proxy = new Proxy(target);
+                proxy = new Proxy(id, target);
                 proxies.put(id, proxy);
                 space.addCollisionObject(proxy.body);
             }
@@ -201,6 +206,25 @@ public final class EntityCollisionGenerator {
                     }
                 }
             }
+        }
+    }
+
+    public void impactStarted(PhysicsCollisionObject first, PhysicsCollisionObject second, long point) {
+        if (first instanceof EntityRigidBody body && second instanceof ProxyBody proxy) {
+            reportImpact(body, proxy.proxy, point, -1);
+        } else if (second instanceof EntityRigidBody body && first instanceof ProxyBody proxy) {
+            reportImpact(body, proxy.proxy, point, 1);
+        }
+    }
+
+    private void reportImpact(EntityRigidBody body, Proxy target, long point, int sign) {
+        if (!body.getElement().reportsVanillaEntityImpacts() || ManifoldPoints.getDistance1(point) > 0.04f) return;
+        ManifoldPoints.getNormalWorldOnB(point, impactNormal);
+        impactNormal.multLocal(sign);
+        float speed = body.getLinearVelocity(impactVelocity).subtractLocal(target.velocity).dot(impactNormal);
+        if (speed > 2) {
+            VanillaImpactEvents.fire(body, target.id, new Vec3(impactNormal.x, impactNormal.y, impactNormal.z),
+                    speed, target.effectiveMass);
         }
     }
 
@@ -320,6 +344,7 @@ public final class EntityCollisionGenerator {
     }
 
     private static final class Proxy {
+        private final int id;
         private final BoxCollisionShape shape;
         private final float effectiveMass;
         private long tick;
@@ -331,7 +356,8 @@ public final class EntityCollisionGenerator {
         private boolean moving;
         private List<EntityRigidBody> nearbyBodies = List.of();
 
-        private Proxy(AABB bounds) {
+        private Proxy(int id, AABB bounds) {
+            this.id = id;
             this.bounds = bounds;
             effectiveMass = (float) Mth.clamp(12 + 45 * bounds.getXsize() * bounds.getYsize() * bounds.getZsize(), 12, 350);
             shape = new BoxCollisionShape(Convert.toBullet(bounds).getExtent(new Vector3f()));
