@@ -199,11 +199,9 @@ public final class EntityCollisionGenerator {
     public void captureIncomingVelocities() {
         incomingVelocities.clear();
         for (var proxy : proxies.values()) {
-            if (proxy.moving) {
-                for (var item : proxy.nearbyBodies) {
-                    if (item.isInWorld()) {
-                        incomingVelocities.computeIfAbsent(item, body -> body.getLinearVelocity(new Vector3f()));
-                    }
+            for (var item : proxy.nearbyBodies) {
+                if (item.isInWorld() && (proxy.moving || item.getElement().reportsVanillaEntityImpacts())) {
+                    incomingVelocities.computeIfAbsent(item, body -> body.getLinearVelocity(new Vector3f()));
                 }
             }
         }
@@ -221,7 +219,10 @@ public final class EntityCollisionGenerator {
         if (!body.getElement().reportsVanillaEntityImpacts() || ManifoldPoints.getDistance1(point) > 0.04f) return;
         ManifoldPoints.getNormalWorldOnB(point, impactNormal);
         impactNormal.multLocal(sign);
-        float speed = body.getLinearVelocity(impactVelocity).subtractLocal(target.velocity).dot(impactNormal);
+        var incoming = incomingVelocities.get(body);
+        if (incoming == null) body.getLinearVelocity(impactVelocity);
+        else impactVelocity.set(incoming);
+        float speed = impactVelocity.subtractLocal(target.velocity).dot(impactNormal);
         if (speed > 2) {
             VanillaImpactEvents.fire(body, target.id, new Vec3(impactNormal.x, impactNormal.y, impactNormal.z),
                     speed, target.effectiveMass);
