@@ -32,6 +32,13 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
     private BuoyancyType buoyancyType;
     private DragType dragType;
     private float waterDisplacementVolume;
+    private float lavaDisplacementVolume;
+    private float fluidResponse = 1;
+    private boolean upwardBubblePropulsion = true;
+    private float ambientDownwardResistance;
+    private float airDragMultiplier = 1;
+    private float flutterResponse = 1;
+    private float timeScale = 1;
     private volatile float waterImmersion;
     private float downwardAirResistance;
     private float slowFallingResistance;
@@ -112,6 +119,69 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
 
     public void setTerrainLoadingEnabled(boolean terrainLoading) {
         this.terrainLoading = terrainLoading;
+    }
+
+    /** Local trajectory clock. Set on the physics worker for bodies in the world. */
+    public void setTimeScale(float scale) {
+        if (!Float.isFinite(scale) || scale < 0.25f || scale > 1) {
+            throw new IllegalArgumentException("Time scale must be between 0.25 and 1");
+        }
+        if (scale == timeScale) return;
+        float ratio = scale / timeScale;
+        timeScale = scale;
+        if (!isStatic()) {
+            var velocity = new Vector3f();
+            setLinearVelocity(getLinearVelocity(velocity).multLocal(ratio));
+            setAngularVelocity(getAngularVelocity(velocity).multLocal(ratio));
+            refreshLocalGravity();
+            activate();
+        }
+    }
+
+    public void refreshLocalGravity() {
+        if (!isStatic()) {
+            setGravity(getSpace().getGravity(new Vector3f()).multLocal(timeScale * timeScale));
+        }
+    }
+
+    public float getTimeScale() {
+        return timeScale;
+    }
+
+    public void setFluidResponse(float response, float lavaVolume, boolean risesInBubbles) {
+        fluidResponse = response;
+        lavaDisplacementVolume = lavaVolume;
+        upwardBubblePropulsion = risesInBubbles;
+    }
+
+    public float getFluidResponse() {
+        return fluidResponse;
+    }
+
+    public float getLavaDisplacementVolume() {
+        return lavaDisplacementVolume > 0 ? lavaDisplacementVolume : getWaterDisplacementVolume();
+    }
+
+    public boolean hasUpwardBubblePropulsion() {
+        return upwardBubblePropulsion;
+    }
+
+    public void setAirResponse(float downwardResistance, float dragMultiplier, float flutterMultiplier) {
+        ambientDownwardResistance = downwardResistance;
+        airDragMultiplier = dragMultiplier;
+        flutterResponse = flutterMultiplier;
+    }
+
+    public float getAmbientDownwardResistance() {
+        return ambientDownwardResistance;
+    }
+
+    public float getAirDragMultiplier() {
+        return airDragMultiplier;
+    }
+
+    public float getFlutterResponse() {
+        return flutterResponse;
     }
 
     public float getDownwardAirResistance() {

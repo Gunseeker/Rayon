@@ -217,7 +217,7 @@ public final class PistonCollisionGenerator {
         float speed = item.getLinearVelocity(new Vector3f()).dot(stop.direction());
         // Preserve impulses that already exceed the drive speed.
         if (speed > stop.releaseSpeed() && speed < stop.maxDrivenSpeed()) {
-            item.applyCentralImpulse(stop.direction().mult((stop.releaseSpeed() - speed) * item.getMass()));
+            item.applyCentralImpulse(stop.direction().mult((stop.releaseSpeed() * item.getTimeScale() - speed) * item.getMass()));
         }
     }
 

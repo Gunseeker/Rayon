@@ -267,6 +267,7 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
         }
         super.addCollisionObject(object);
         if (object instanceof ElementRigidBody body) {
+            if (body.getTimeScale() != 1) body.refreshLocalGravity();
             PhysicsSpaceEvents.ELEMENT_ADDED.dispatch(listener -> listener.onElementAdded(this, body));
         }
     }
