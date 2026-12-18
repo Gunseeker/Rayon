@@ -133,7 +133,7 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
             var velocity = new Vector3f();
             setLinearVelocity(getLinearVelocity(velocity).multLocal(ratio));
             setAngularVelocity(getAngularVelocity(velocity).multLocal(ratio));
-            refreshLocalGravity();
+            if (isInWorld()) refreshLocalGravity();
             activate();
         }
     }
