@@ -104,6 +104,46 @@ public final class PhysicsGameTests {
                 .thenSucceed();
     }
 
+    @GameTest(template = "empty", timeoutTicks = 300)
+    public static void pressureBoundsFollowCollisionShapeChanges(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var point = helper.absolutePos(new BlockPos(1, 4, 1)).getCenter();
+        var stand = new ArmorStand(level, point.x, point.y, point.z);
+        helper.assertTrue(level.addFreshEntity(stand), "Could not add the bounds probe");
+        var body = EntityPhysicsElement.get(stand).getRigidBody();
+        var space = body.getSpace();
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(body.isInWorld(), "The bounds probe did not enter Bullet"))
+                .thenExecute(() -> {
+                    var result = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                        var store = new com.jme3.bounding.BoundingBox();
+                        var scratch = new com.jme3.math.Vector3f();
+                        var shape = body.getCollisionShape();
+                        float initial = body.localPressureBounds(store, scratch).getYExtent();
+                        shape.setScale(new com.jme3.math.Vector3f(1.25f, 1.5f, 1.1f));
+                        var scaled = body.localPressureBounds(store, scratch);
+                        if (initial == scaled.getYExtent() || !matchesNativeBounds(shape, scaled)) return false;
+                        shape.setMargin(shape.getMargin() * 2);
+                        if (!matchesNativeBounds(shape, body.localPressureBounds(store, scratch))) return false;
+                        var newShape = dev.lazurite.rayon.impl.bullet.collision.body.shape.MinecraftShape.box(
+                                new com.jme3.bounding.BoundingBox(scratch.zero(), 0.2f, 0.25f, 0.3f));
+                        body.setCollisionShape(newShape);
+                        return matchesNativeBounds(newShape, body.localPressureBounds(store, scratch));
+                    }, space.getWorkerThread()).orTimeout(3, java.util.concurrent.TimeUnit.SECONDS).join();
+                    helper.assertTrue(result, "Pressure bounds must reflect scale, collision margin, and shape changes");
+                    stand.discard();
+                }).thenSucceed();
+    }
+
+    private static boolean matchesNativeBounds(com.jme3.bullet.collision.shapes.CollisionShape shape,
+                                                com.jme3.bounding.BoundingBox actual) {
+        var expected = shape.boundingBox(com.jme3.math.Vector3f.ZERO, com.jme3.math.Quaternion.IDENTITY, null);
+        return expected.getXExtent() == actual.getXExtent()
+                && expected.getYExtent() == actual.getYExtent()
+                && expected.getZExtent() == actual.getZExtent()
+                && expected.getCenter(new com.jme3.math.Vector3f()).equals(actual.getCenter(new com.jme3.math.Vector3f()));
+    }
+
     @GameTest(template = "empty")
     public static void roundTripsMovementAndModelPayloads(GameTestHelper helper) {
         var buffer = new FriendlyByteBuf(Unpooled.buffer());

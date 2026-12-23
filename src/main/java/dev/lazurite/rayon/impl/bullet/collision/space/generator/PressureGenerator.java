@@ -27,7 +27,10 @@ public final class PressureGenerator {
         var location = new Vector3f();
         var rotation = new Quaternion();
         var velocity = new Vector3f();
-        var bounds = new BoundingBox();
+        var fallbackBounds = new BoundingBox();
+        var force = new Vector3f();
+        var angularVelocity = new Vector3f();
+        var liquidVectors = cache.hasWater() || cache.hasLava() ? new LiquidVectors() : null;
         Vector3f airNormal = null;
         Vector3f airTorque = null;
         var water = new LiquidSample();
@@ -52,7 +55,7 @@ public final class PressureGenerator {
             body.getPhysicsLocation(location);
             body.getPhysicsRotation(rotation);
             body.getLinearVelocity(velocity);
-            body.getCollisionShape().boundingBox(Vector3f.ZERO, Quaternion.IDENTITY, bounds);
+            var bounds = body.localPressureBounds(fallbackBounds, force);
 
             water.clear();
             lava.clear();
@@ -61,7 +64,7 @@ public final class PressureGenerator {
                 // bubble currents and lava's vertical resistance, which can start this substep.
                 float travel = samplesLava || cache.hasBubbleColumns()
                         ? Mth.clamp(velocity.y * space.getAccuracy(), -MAX_VERTICAL_SWEEP, MAX_VERTICAL_SWEEP) : 0;
-                sampleLiquids(cache, location, rotation, bounds, travel, water, samplesLava ? lava : null);
+                sampleLiquids(cache, location, rotation, bounds, travel, water, samplesLava ? lava : null, liquidVectors);
             }
             float waterImmersion = water.weight / SAMPLE_COUNT;
             float lavaImmersion = lava.weight / SAMPLE_COUNT;
@@ -72,16 +75,16 @@ public final class PressureGenerator {
             float seconds = space.getAccuracy() * time;
             float forceScale = time * time;
             if (time != 1) velocity.divideLocal(time);
-            applyLiquid(body, gravity, velocity, seconds, forceScale, WATER, waterImmersion, waterImmersion, water);
-            applyLiquid(body, gravity, velocity, seconds, forceScale, LAVA, lavaImmersion, lavaVerticalImmersion, lava);
-            applyBubbleCurrent(body, velocity.y, water, forceScale);
+            applyLiquid(body, gravity, velocity, seconds, forceScale, WATER, waterImmersion, waterImmersion, water, force, angularVelocity);
+            applyLiquid(body, gravity, velocity, seconds, forceScale, LAVA, lavaImmersion, lavaVerticalImmersion, lava, force, angularVelocity);
+            applyBubbleCurrent(body, velocity.y, water, forceScale, force);
             float immersion = waterImmersion + lavaImmersion;
             if (immersion < 1) {
                 float exposed = 1 - immersion;
                 var aero = body.getAerodynamics();
                 boolean fluttering = aero != null && exposed > 0.85f && velocity.y < -0.55f;
                 float baseDrag = fluttering && aero.horizontalDrag() < 0 ? 1 + aero.horizontalDrag() : 1;
-                applyAirDrag(body, location, rotation, velocity, bounds, exposed * baseDrag * forceScale);
+                applyAirDrag(body, location, rotation, velocity, bounds, exposed * baseDrag * forceScale, force, angularVelocity);
                 float resistance = Math.max(body.getAmbientDownwardResistance() + body.getDownwardAirResistance(), body.getSlowFallingResistance());
                 if (fluttering) {
                     if (airNormal == null) {
@@ -165,13 +168,13 @@ public final class PressureGenerator {
     }
 
     private static void sampleLiquids(ChunkCache cache, Vector3f location, Quaternion rotation, BoundingBox bounds,
-                                      float travel, LiquidSample water, LiquidSample lava) {
-        var size = bounds.getExtent(new Vector3f()).multLocal(2f / SAMPLES_PER_AXIS);
-        var center = rotation.mult(bounds.getCenter(new Vector3f()), new Vector3f());
-        var axisX = rotation.mult(new Vector3f(size.x, 0, 0), new Vector3f());
-        var axisY = rotation.mult(new Vector3f(0, size.y, 0), new Vector3f());
-        var axisZ = rotation.mult(new Vector3f(0, 0, size.z), new Vector3f());
-        var offset = new Vector3f();
+                                      float travel, LiquidSample water, LiquidSample lava, LiquidVectors vectors) {
+        var size = bounds.getExtent(vectors.offset).multLocal(2f / SAMPLES_PER_AXIS);
+        var center = rotation.mult(bounds.getCenter(vectors.center), vectors.center);
+        var axisX = rotation.mult(vectors.axisX.set(size.x, 0, 0), vectors.axisX);
+        var axisY = rotation.mult(vectors.axisY.set(0, size.y, 0), vectors.axisY);
+        var axisZ = rotation.mult(vectors.axisZ.set(0, 0, size.z), vectors.axisZ);
+        var offset = vectors.offset;
         // Smooth the waterline across each projected cell, including the thinnest item models.
         float halfHeight = Math.max(0.025f, 0.5f * (Math.abs(axisX.y) + Math.abs(axisY.y) + Math.abs(axisZ.y)));
         double sweep = Math.abs(travel);
@@ -243,7 +246,8 @@ public final class PressureGenerator {
     }
 
     private static void applyLiquid(ElementRigidBody body, Vector3f gravity, Vector3f velocity, float dt, float forceScale,
-                                    Liquid liquid, float immersion, float verticalImmersion, LiquidSample sample) {
+                                    Liquid liquid, float immersion, float verticalImmersion, LiquidSample sample,
+                                    Vector3f force, Vector3f angularVelocity) {
         if (immersion <= 0 && verticalImmersion <= 0) {
             return;
         }
@@ -256,13 +260,13 @@ public final class PressureGenerator {
             // Limit the initial acceleration of exceptionally light shapes on water entry.
             float volume = liquid == LAVA ? body.getLavaDisplacementVolume() : body.getWaterDisplacementVolume();
             sample.buoyantMass = Math.min(liquid.density() * volume, 4 * mass) * immersion;
-            body.applyForce(gravity.mult(-sample.buoyantMass * forceScale), sample.center);
+            body.applyForce(force.set(gravity).multLocal(-sample.buoyantMass * forceScale), sample.center);
         }
         if (body.isWaterDragEnabled()) {
             float drag = Math.max(0, body.getDragCoefficient()) * body.getFluidResponse();
             float surfaceContact = 4 * immersion * (1 - immersion);
             float linearRate = liquid.horizontalRate() * immersion;
-            var relativeVelocity = sample.flow.mult(liquid.flowSpeed()).subtractLocal(velocity);
+            var relativeVelocity = force.set(sample.flow).multLocal(liquid.flowSpeed()).subtractLocal(velocity);
             // Downward entry uses volume-dependent resistance without the surface
             // stabilization that damps small oscillations and upward heave.
             float speed = Math.abs(relativeVelocity.y);
@@ -279,14 +283,14 @@ public final class PressureGenerator {
             // damps rocking after the item rises while leaving submerged spin intact longer.
             float angularRate = liquid.angularRate() * immersion + liquid.surfaceAngularRate() * surfaceContact;
             if (angularRate > 0) {
-                var angularVelocity = body.getAngularVelocity(new Vector3f());
-                angularVelocity.multLocal((float) Math.exp(-angularRate * drag * dt));
+                body.getAngularVelocity(angularVelocity).multLocal((float) Math.exp(-angularRate * drag * dt));
                 body.setAngularVelocity(angularVelocity);
             }
         }
     }
 
-    private static void applyBubbleCurrent(ElementRigidBody body, float verticalSpeed, LiquidSample water, float forceScale) {
+    private static void applyBubbleCurrent(ElementRigidBody body, float verticalSpeed, LiquidSample water,
+                                           float forceScale, Vector3f force) {
         if (water.upwardWeight + water.downwardWeight == 0) {
             return;
         }
@@ -296,28 +300,28 @@ public final class PressureGenerator {
         float downward = Mth.clamp(14 * (-4.2f - verticalSpeed), -70, 80);
         float acceleration = (water.upwardWeight * upward + water.downwardWeight * downward) / SAMPLE_COUNT;
         if (acceleration != 0) {
-            body.applyCentralForce(new Vector3f(0, body.getMass() * acceleration * body.getFluidResponse() * forceScale, 0));
+            body.applyCentralForce(force.set(0, body.getMass() * acceleration * body.getFluidResponse() * forceScale, 0));
         }
     }
 
     private static void applyAirDrag(ElementRigidBody body, Vector3f location, Quaternion rotation, Vector3f velocity,
-                                     BoundingBox bounds, float exposed) {
+                                     BoundingBox bounds, float exposed, Vector3f force, Vector3f angularVelocity) {
         float factor = -0.5f * body.getDragCoefficient() * body.getAirDragMultiplier() * AIR_DENSITY * exposed;
         if (body.getDragType() == ElementRigidBody.DragType.SIMPLE) {
-            float area = bounds.getExtent(new Vector3f()).lengthSquared();
-            var force = velocity.mult(factor * area * velocity.length());
+            float area = bounds.getExtent(force).lengthSquared();
+            force.set(velocity).multLocal(factor * area * velocity.length());
             if (force.lengthSquared() > 0 && Vector3f.isValidVector(force)) {
                 body.applyCentralForce(force);
             }
         } else if (body.isAirDragEnabled()) {
-            var angularVelocity = body.getAngularVelocity(new Vector3f());
+            body.getAngularVelocity(angularVelocity);
             for (var triangle : body.getMinecraftShape().getTriangles(rotation)) {
                 var offset = triangle.getCentroid();
                 var area = triangle.getArea();
                 var relative = angularVelocity.cross(offset).addLocal(velocity);
                 if (relative.dot(area) > 0) {
                     float densityAtHeight = (float) Math.exp(-0.000114f * (location.y + offset.y - 62));
-                    var force = area.mult(factor * densityAtHeight * relative.lengthSquared());
+                    force.set(area).multLocal(factor * densityAtHeight * relative.lengthSquared());
                     if (Vector3f.isValidVector(force)) {
                         body.applyForce(force, offset);
                     }
@@ -328,6 +332,14 @@ public final class PressureGenerator {
 
     private record Liquid(float density, float horizontalRate, float verticalRate, float entryRate, float entryDrag,
                           float angularRate, float surfaceAngularRate, float flowSpeed) {}
+
+    private static final class LiquidVectors {
+        private final Vector3f center = new Vector3f();
+        private final Vector3f axisX = new Vector3f();
+        private final Vector3f axisY = new Vector3f();
+        private final Vector3f axisZ = new Vector3f();
+        private final Vector3f offset = new Vector3f();
+    }
 
     private static final class LiquidSample {
         private final Vector3f center = new Vector3f();

@@ -50,6 +50,7 @@ public final class EntityCollisionGenerator {
         var entities = new HashMap<Integer, Nearby>();
         var cells = new HashMap<BlockPos, List<Entity>>();
         var supplier = space.getWorkerThread().getEntitySupplier();
+        var velocity = new Vector3f();
         for (var element : bodies) {
             if (!(element instanceof EntityRigidBody body) || body.isStatic()) {
                 continue;
@@ -63,13 +64,16 @@ public final class EntityCollisionGenerator {
             }
 
             var bounds = body.getCurrentMinecraftBoundingBox();
-            var velocity = body.isActive() ? body.getLinearVelocity(new Vector3f()) : Vector3f.ZERO;
-            var reach = bounds.expandTowards(velocity.x * 0.05, velocity.y * 0.05, velocity.z * 0.05).inflate(1.55);
             var center = bounds.getCenter();
             var cell = new BlockPos(Mth.floor(center.x / CELL_SIZE) * CELL_SIZE,
                     Mth.floor(center.y / CELL_SIZE) * CELL_SIZE, Mth.floor(center.z / CELL_SIZE) * CELL_SIZE);
             var candidates = cells.computeIfAbsent(cell, key -> supplier.getInsideOf(body,
                     new AABB(key.getX(), key.getY(), key.getZ(), key.getX() + CELL_SIZE, key.getY() + CELL_SIZE, key.getZ() + CELL_SIZE).inflate(3)));
+            if (candidates.isEmpty()) {
+                continue;
+            }
+            if (body.isActive()) body.getLinearVelocity(velocity); else velocity.zero();
+            var reach = bounds.expandTowards(velocity.x * 0.05, velocity.y * 0.05, velocity.z * 0.05).inflate(1.55);
             for (var entity : candidates) {
                 var box = entity.getBoundingBox();
                 if (box.intersects(reach)) {

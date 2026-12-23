@@ -21,11 +21,6 @@ public final class TerrainGenerator {
             }
             space.addCollisionObject(TerrainRigidBody.from(space, data));
         }
-
-        space.getTerrainMap().forEach((pos, terrain) -> {
-            if (!cache.retainsTerrain(pos)) {
-                space.removeTerrainObjectAt(pos);
-            }
-        });
+        space.pruneTerrain();
     }
 }

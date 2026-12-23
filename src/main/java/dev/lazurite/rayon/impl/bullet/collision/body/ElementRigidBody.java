@@ -50,6 +50,10 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
     private boolean managesContactRestitution;
     private boolean lavaPhysicsEnabled;
     private volatile float lavaImmersion;
+    private CollisionShape pressureShape;
+    private BoundingBox pressureBounds;
+    private Vector3f pressureScale;
+    private float pressureMargin;
     private BoundingBox currentBoundingBox = new BoundingBox();
     private AABB currentMinecraftBoundingBox = new AABB(0, 0, 0, 0, 0 ,0);
 
@@ -77,6 +81,28 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
     public void setCollisionShape(CollisionShape shape) {
         super.setCollisionShape(shape);
         updateContinuousCollision();
+    }
+
+    /** Borrows read-only local bounds for pressure sampling on the physics worker. */
+    public BoundingBox localPressureBounds(BoundingBox fallback, Vector3f scratch) {
+        var shape = getCollisionShape();
+        if (!(shape instanceof MinecraftShape.Box || shape instanceof MinecraftShape.Convex)) {
+            // Compound and extension shapes can change geometry in place.
+            return shape.boundingBox(Vector3f.ZERO, Quaternion.IDENTITY, fallback);
+        }
+        shape.getScale(scratch);
+        float margin = shape.getMargin();
+        if (pressureBounds == null) {
+            pressureBounds = new BoundingBox();
+            pressureScale = new Vector3f();
+        }
+        if (pressureShape != shape || !pressureScale.equals(scratch) || pressureMargin != margin) {
+            shape.boundingBox(Vector3f.ZERO, Quaternion.IDENTITY, pressureBounds);
+            pressureShape = shape;
+            pressureScale.set(scratch);
+            pressureMargin = margin;
+        }
+        return pressureBounds;
     }
 
     private void updateContinuousCollision() {

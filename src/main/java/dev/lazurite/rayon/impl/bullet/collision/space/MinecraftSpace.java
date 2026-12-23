@@ -351,6 +351,13 @@ public class MinecraftSpace extends PhysicsSpace implements PhysicsCollisionList
         }
     }
 
+    /** Removes stale colliders during the physics worker's terrain refresh. */
+    public void pruneTerrain() {
+        for (var pos : terrainMap.keySet()) {
+            if (!chunkCache.retainsTerrain(pos)) removeTerrainObjectAt(pos);
+        }
+    }
+
     public Map<BlockPos, TerrainRigidBody> getTerrainMap() {
         return new HashMap<>(terrainMap);
     }
