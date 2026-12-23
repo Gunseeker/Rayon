@@ -8,7 +8,6 @@ import dev.lazurite.rayon.api.PhysicsElement;
 import dev.lazurite.rayon.impl.bullet.collision.body.shape.MinecraftShape;
 import dev.lazurite.rayon.impl.bullet.collision.space.MinecraftSpace;
 import dev.lazurite.rayon.impl.bullet.math.Convert;
-import dev.lazurite.rayon.impl.bullet.thread.util.Clock;
 import dev.lazurite.rayon.impl.util.Frame;
 import com.jme3.math.Vector3f;
 import dev.lazurite.rayon.impl.bullet.math.PhysicsMath;
@@ -21,12 +20,9 @@ import net.minecraft.world.phys.AABB;
 import java.security.InvalidParameterException;
 
 public abstract class ElementRigidBody extends MinecraftRigidBody {
-    public static final float SLEEP_TIME_IN_SECONDS = 2.0f;
-
     protected final PhysicsElement element;
 
     private final Frame frame;
-    private final Clock sleepTimer;
     private boolean terrainLoading;
     private float dragCoefficient;
     private BuoyancyType buoyancyType;
@@ -66,7 +62,6 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
 
         this.element = element;
         this.frame = new Frame();
-        this.sleepTimer = new Clock();
 
         this.setTerrainLoadingEnabled(!this.isStatic());
         this.setDragCoefficient(dragCoefficient);
@@ -131,8 +126,6 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
         if (tag.contains("angularVelocity")) {
             this.setAngularVelocity(PhysicsMath.vectorFromTag(tag.getCompound("angularVelocity")));
         }
-//        this.setMass(tag.getFloat("mass"));
-//        this.setDragCoefficient(tag.getFloat("dragCoefficient"));
 //        this.setFriction(tag.getFloat("friction"));
 //        this.setRestitution(tag.getFloat("restitution"));
 //        this.setBuoyancyType(ElementRigidBody.BuoyancyType.values()[tag.getInt("buoyancyType")]);
@@ -342,10 +335,6 @@ public abstract class ElementRigidBody extends MinecraftRigidBody {
     public void restoreActivationState(int state, float deactivationTime) {
         setActivationState(nativeId(), state);
         setDeactivationTime(deactivationTime);
-    }
-
-    public Clock getSleepTimer() {
-        return this.sleepTimer;
     }
 
     @Override

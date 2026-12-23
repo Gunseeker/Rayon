@@ -3,7 +3,6 @@ package dev.lazurite.rayon.impl.bullet.thread;
 import dev.lazurite.rayon.impl.Rayon;
 import dev.lazurite.rayon.impl.bullet.collision.space.MinecraftSpace;
 import dev.lazurite.rayon.impl.bullet.collision.space.supplier.entity.EntitySupplier;
-import dev.lazurite.rayon.impl.bullet.collision.space.supplier.level.LevelSupplier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.thread.ReentrantBlockableEventLoop;
 import net.minecraft.world.level.Level;
@@ -19,7 +18,6 @@ public class PhysicsThread extends Thread implements Executor {
     private final BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
     private final Executor parentExecutor;
     private final Thread parentThread;
-    private final LevelSupplier levelSupplier;
     private final EntitySupplier entitySupplier;
     private boolean accepting = true;
 
@@ -38,12 +36,10 @@ public class PhysicsThread extends Thread implements Executor {
         return MinecraftSpace.get(level).getWorkerThread();
     }
 
-    public PhysicsThread(Executor parentExecutor, Thread parentThread, LevelSupplier levelSupplier,
-                         EntitySupplier entitySupplier, String name) {
+    public PhysicsThread(Executor parentExecutor, Thread parentThread, EntitySupplier entitySupplier, String name) {
         super(name);
         this.parentExecutor = parentExecutor;
         this.parentThread = parentThread;
-        this.levelSupplier = levelSupplier;
         this.entitySupplier = entitySupplier;
         setDaemon(true);
         start();
@@ -75,10 +71,6 @@ public class PhysicsThread extends Thread implements Executor {
             throw new RejectedExecutionException("Rayon physics worker has stopped");
         }
         tasks.add(task);
-    }
-
-    public LevelSupplier getLevelSupplier() {
-        return levelSupplier;
     }
 
     public EntitySupplier getEntitySupplier() {

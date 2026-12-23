@@ -1,0 +1,26 @@
+// Both checkouts use the same fingerprint when Dropz verifies a sibling Rayon build.
+ext.rayonSourceFiles = { File sourceRoot ->
+    def inputs = fileTree(new File(sourceRoot, 'src/main')).files.toList()
+    inputs.addAll(['build.gradle', 'settings.gradle', 'gradle.properties', 'gradle/artifact-provenance.gradle'].collect {
+        new File(sourceRoot, it)
+    })
+    inputs.sort { sourceRoot.toPath().relativize(it.toPath()).toString().replace(File.separator, '/') }
+}
+
+ext.rayonSourceFingerprint = { File sourceRoot ->
+    def combined = java.security.MessageDigest.getInstance('SHA-256')
+    def content = java.security.MessageDigest.getInstance('SHA-256')
+    rayonSourceFiles(sourceRoot).each { input ->
+        def path = sourceRoot.toPath().relativize(input.toPath()).toString().replace(File.separator, '/')
+        combined.update(path.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+        combined.update((byte) 0)
+        def bytes = input.bytes
+        if (path.endsWith('.java') || path.endsWith('.gradle') || path.endsWith('.properties')
+                || path.endsWith('.json') || path.endsWith('.toml') || path.endsWith('.txt')) {
+            bytes = new String(bytes, java.nio.charset.StandardCharsets.UTF_8)
+                    .replace("\r\n", "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        }
+        combined.update(content.digest(bytes))
+    }
+    java.util.HexFormat.of().formatHex(combined.digest())
+}

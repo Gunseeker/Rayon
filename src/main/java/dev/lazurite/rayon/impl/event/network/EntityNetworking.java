@@ -27,7 +27,7 @@ public final class EntityNetworking {
     private EntityNetworking() {}
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("1").optional();
+        var registrar = event.registrar("2").optional();
         registrar.playBidirectional(Movement.TYPE, Movement.CODEC, EntityNetworking::receiveMovement);
         registrar.playToClient(RestingPose.TYPE, RestingPose.CODEC,
                 (packet, context) -> applyMovement(packet.movement(), context, true));

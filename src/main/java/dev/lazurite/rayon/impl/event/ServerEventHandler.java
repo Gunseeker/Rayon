@@ -5,7 +5,6 @@ import dev.lazurite.rayon.api.EntityPhysicsElement;
 import dev.lazurite.rayon.impl.bullet.collision.body.EntityRigidBody;
 import dev.lazurite.rayon.impl.bullet.collision.space.MinecraftSpace;
 import dev.lazurite.rayon.impl.bullet.collision.space.supplier.entity.ServerEntitySupplier;
-import dev.lazurite.rayon.impl.bullet.collision.space.supplier.level.ServerLevelSupplier;
 import dev.lazurite.rayon.impl.bullet.thread.PhysicsThread;
 import dev.lazurite.rayon.impl.event.network.EntityNetworking;
 import net.minecraft.server.level.ServerLevel;
@@ -48,8 +47,7 @@ public final class ServerEventHandler {
 
     private static void onStart(ServerAboutToStartEvent event) {
         var server = event.getServer();
-        thread = new PhysicsThread(server, Thread.currentThread(), new ServerLevelSupplier(server),
-                new ServerEntitySupplier(), "Rayon Server Physics");
+        thread = new PhysicsThread(server, Thread.currentThread(), new ServerEntitySupplier(), "Rayon Server Physics");
     }
 
     private static void onStop(ServerStoppedEvent event) {
@@ -159,7 +157,8 @@ public final class ServerEventHandler {
 
         for (var watcher : tracking.watchers.entrySet()) {
             var player = watcher.getKey();
-            if (!player.connection.hasChannel(EntityNetworking.Movement.TYPE)) {
+            if (!player.connection.hasChannel(EntityNetworking.Movement.TYPE)
+                    || !player.connection.hasChannel(EntityNetworking.RestingPose.TYPE)) {
                 continue;
             }
             boolean initial = watcher.getValue();
@@ -169,7 +168,7 @@ public final class ServerEventHandler {
                 }
                 EntityNetworking.send(player, properties);
             }
-            boolean authoritativeRest = !active && player.connection.hasChannel(EntityNetworking.RestingPose.TYPE);
+            boolean authoritativeRest = !active;
             if (initial || (!player.equals(body.getPriorityPlayer()) && (moved || authoritativeRest && propertiesChanged))) {
                 if (movement == null) {
                     movement = EntityNetworking.Movement.capture(body);

@@ -25,9 +25,11 @@ bin/
 .classpath
 .project
 
-# fabric
+# Local games and distributions
 
 run/
 logs/
-
-.architectury-transformer/
+crash-reports/
+config/
+*.jar
+!gradle/wrapper/gradle-wrapper.jar

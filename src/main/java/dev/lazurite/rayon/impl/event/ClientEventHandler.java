@@ -4,9 +4,7 @@ import com.jme3.math.Vector3f;
 import dev.lazurite.rayon.impl.bullet.collision.body.EntityRigidBody;
 import dev.lazurite.rayon.impl.bullet.collision.space.MinecraftSpace;
 import dev.lazurite.rayon.impl.bullet.collision.space.supplier.entity.ClientEntitySupplier;
-import dev.lazurite.rayon.impl.bullet.collision.space.supplier.level.ClientLevelSupplier;
 import dev.lazurite.rayon.impl.bullet.thread.PhysicsThread;
-import dev.lazurite.rayon.impl.bullet.thread.util.ClientUtil;
 import dev.lazurite.rayon.impl.event.network.EntityNetworking;
 import dev.lazurite.rayon.impl.model.ClientModelCapture;
 import dev.lazurite.rayon.impl.util.debug.CollisionObjectDebugger;
@@ -35,11 +33,11 @@ public final class ClientEventHandler {
     public static boolean serverHasRayon() {
         var connection = Minecraft.getInstance().getConnection();
         return connection != null && connection.hasChannel(EntityNetworking.Movement.TYPE)
-                && connection.hasChannel(EntityNetworking.Properties.TYPE);
+                && connection.hasChannel(EntityNetworking.Properties.TYPE)
+                && connection.hasChannel(EntityNetworking.RestingPose.TYPE);
     }
 
     public static void register(IEventBus modBus) {
-        ClientUtil.initialize(() -> Minecraft.getInstance().isPaused(), () -> Minecraft.getInstance().getConnection() != null);
         ClientModelCapture.initialize();
         modBus.addListener(ClientEventHandler::registerReloadListener);
 
@@ -63,8 +61,7 @@ public final class ClientEventHandler {
         }
         if (thread == null) {
             var minecraft = Minecraft.getInstance();
-            thread = new PhysicsThread(minecraft, Thread.currentThread(), new ClientLevelSupplier(minecraft),
-                    new ClientEntitySupplier(), "Rayon Client Physics");
+            thread = new PhysicsThread(minecraft, Thread.currentThread(), new ClientEntitySupplier(), "Rayon Client Physics");
         }
         MinecraftSpace.attach(thread, level);
     }
@@ -99,7 +96,7 @@ public final class ClientEventHandler {
     }
 
     private static void onTick(LevelTickEvent.Post event) {
-        if (!(event.getLevel() instanceof ClientLevel level) || ClientUtil.isPaused()) {
+        if (!(event.getLevel() instanceof ClientLevel level) || Minecraft.getInstance().isPaused()) {
             return;
         }
         var space = MinecraftSpace.get(level);

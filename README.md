@@ -1,37 +1,62 @@
-# Rayon for NeoForge
+# Rayon
 
-Rayon is a rigid-body simulation library for Minecraft 1.21.1 on NeoForge. It supplies per-level Bullet spaces, block-model collision geometry, and synchronized entity bodies for mods such as Dropz: Redropped.
+Rayon is an embeddable rigid-body physics library for Minecraft 1.21.1 on NeoForge. It supplies per-level Bullet simulation, terrain geometry, collision events, and synchronized entity bodies for mods such as [Dropz: Redropped](https://github.com/Gunseeker/Dropz-Redropped).
 
-## Build and validate
+## Requirements and installation
 
-Use Java 21 and NeoForge 21.1.268 or a later 21.1.x release. The Gradle wrapper builds the mod without the original Lazurite Maven repository.
+Use **Java 21** and **NeoForge 21.1.268 or later in the 21.1.x series**. Windows x64 and Linux x64 release natives are included. Download the standalone `rayon-1.14.0+1.21.1.jar` and place it in `mods` if a mod requires a separate installation. Mods that embed Rayon through NeoForge Jar-in-Jar already supply the library. [GitHub Releases](https://github.com/Gunseeker/Rayon/releases)
+
+## Build from source
+
+Use the included wrapper on the `neoforge-1.21.1` branch. The Gradle build resolves NeoForge and Libbulletjme through the standard repositories. Builds and test worlds are local.
 
 ```sh
 ./gradlew clean build
 ./gradlew runGameTestServer
-./gradlew runClientSmoke
-./gradlew runClient
-./gradlew runServer
 ```
 
-On Windows, use `gradlew.bat`. The distributable JAR is under `build/libs/`. Game tests load the packaged Rayon JAR from an isolated mods directory and use a separate development-only mod for their fixture. The fixture is excluded from the distributable JAR.
+```powershell
+.\gradlew.bat clean build
+.\gradlew.bat runGameTestServer
+```
 
-## Integrate with another mod
+The standalone and sources JARs go to `build/libs`. `runGameTestServer` and `runClientSmoke` install the standalone JAR in isolated run directories. The fixture sources stay outside the distribution.
 
-The publication coordinate is `dev.lazurite:rayon-neoforge:1.14.0+1.21.1`. Use a local Maven publication or composite checkout for paired development. The generated binary declares `rayon` as its mod ID and contains the Java binding as a NeoForge Jar-in-Jar dependency with an exact ABI version. Native resources remain in the Rayon JAR and are extracted under the active game directory when Rayon starts. Windows x64 and Linux x64 release natives are included.
+## Use Rayon from another mod
 
-The `EntityPhysicsElement`, `EntityRigidBody`, `MinecraftShape`, `Convert`, and collision-event registration surfaces used by Dropz remain in their original Rayon packages. Declare a required Rayon dependency in the consuming mod's metadata. Dropz: Redropped uses the Rayon binary as its Jar-in-Jar input and tests the nested native binding through the packaged mod.
+Publish the matching checkout to your local Maven repository with `./gradlew publishToMavenLocal` or `.\gradlew.bat publishToMavenLocal` on Windows. The coordinate is **`dev.lazurite:rayon-neoforge:1.14.0+1.21.1`**.
 
-### Changes for Dropz
+```groovy
+repositories {
+    mavenLocal {
+        content { includeModule('dev.lazurite', 'rayon-neoforge') }
+    }
+    mavenCentral()
+}
 
-- Use `ModelPattern` from `dev.lazurite.rayon.api.model` in place of Transporter's `Pattern`. Quad points are Minecraft `Vec3` values. `MinecraftShape` accepts this type for model-derived shapes.
-- Call `ClientModelCapture.captureGroundItem(ItemStack)` from physical-client code for cached ground-model geometry. Use `ModelPatterns.getItem(Level, Item)` on the server for the base item pattern and retain a fallback body while geometry is missing. Component-driven geometry can differ on the client while stacks of the same item share a server collider.
-- Fast convex bodies use continuous collision detection. Rayon populates the swept terrain snapshot before the first Bullet substep of each game tick. Block updates wake affected bodies and can recover from an overlap with the new voxel geometry.
-- Nearby living entities, boats and minecarts use one-way kinematic proxies for bodies whose physics elements allow vanilla entity collisions. Moving side contacts transfer measured momentum and top contacts provide traction. Moving piston shapes follow vanilla block progress, with stronger launches from moving slime blocks. Rayon follows fluid entry through the physics step and lets bodies opt in to lava physics.
-- Replace Dropz's remaining Toolbox math and tick hooks with JOML, Minecraft vectors, and NeoForge events. Rayon’s typed callback lists retain `.register(listener)`. Simulation steps and collision callbacks run on the physics worker. Keep inventory and entity mutation on the game thread via `getParentExecutor()`.
-- `Rayon.serverHasRayon()` reports the negotiated Rayon movement and property channels on the current client connection. Dropz needs its own capability check for servers with Rayon alone. The NeoForge payloads use protocol version `1`.
-- Entity bodies follow server level visibility and client level join and leave events. First-tracking snapshots and transitions between rest and motion are sent to compatible peers. Resting snapshots hold the server pose when local support differs. Construct a fresh body when recreating a physics entity in a different level. Entity physics elements can publish an updated vanilla frame and accept external motion through the new `EntityPhysicsElement` hooks. Placed-block friction derives from Minecraft's slipperiness where a block has no explicit Rayon material.
+dependencies {
+    implementation 'dev.lazurite:rayon-neoforge:1.14.0+1.21.1'
+    jarJar('dev.lazurite:rayon-neoforge:1.14.0+1.21.1') {
+        version {
+            strictly '[1.14.0+1.21.1]'
+            prefer '1.14.0+1.21.1'
+        }
+    }
+}
+```
 
-## Provenance
+Declare the `rayon` mod ID and your tested version range in `META-INF/neoforge.mods.toml`. Omit the `jarJar` block if your users install Rayon separately. Rayon embeds the Libbulletjme Java binding as its own Jar-in-Jar dependency and extracts the matching native under the game directory.
 
-This port continues Lazurite's MIT-licensed Rayon. Its original notice is in [LICENSE](LICENSE). The packaged Libbulletjme 17.4.0 notice includes Bullet's native code license. The 1.21-era Physics Toys port was used as a reference for server-side hooks and native packaging. [Libbulletjme notice](src/main/resources/META-INF/LICENSE-Libbulletjme.txt) · [Physics Toys port](https://github.com/Patbox/PhysicsToys/pull/4)
+## Simulation API
+
+- [EntityPhysicsElement](src/main/java/dev/lazurite/rayon/api/EntityPhysicsElement.java) connects vanilla entities to `EntityRigidBody`. Entity types with physics need a body for their current level. A dimension transfer needs a fresh body in the destination space.
+- [PhysicsSpaceEvents](src/main/java/dev/lazurite/rayon/api/event/collision/PhysicsSpaceEvents.java), [ElementCollisionEvents](src/main/java/dev/lazurite/rayon/api/event/collision/ElementCollisionEvents.java), [TerrainImpactEvents](src/main/java/dev/lazurite/rayon/api/event/collision/TerrainImpactEvents.java), and [VanillaImpactEvents](src/main/java/dev/lazurite/rayon/api/event/collision/VanillaImpactEvents.java) expose lifecycle, contact, and impact callbacks. [SpringTether](src/main/java/dev/lazurite/rayon/api/SpringTether.java) applies a bounded pulling impulse on the worker.
+- [ModelPattern](src/main/java/dev/lazurite/rayon/api/model/ModelPattern.java) represents captured model quads. `MinecraftShape` creates the collision shapes. `ClientModelCapture` captures client ground-item models, and `ModelPatterns` resolves them on the server. Supply a fallback collider while the model data is unavailable.
+
+Use `MinecraftSpace.updateEntityBody` to schedule changes to registered bodies. Physics steps and contact callbacks execute on the simulation worker. Schedule world, entity, and inventory mutation on the owning game thread through the worker's parent executor.
+
+Rayon synchronizes movement, body properties, and authoritative resting poses to tracking clients. `Rayon.serverHasRayon()` reports current channel support. Pair the same build on the server and client. Nearby vanilla entities use bounding-box proxies, and server item models can share one collider per base item type. The normal game thread owns vanilla world and entity state.
+
+## Credits
+
+Rayon is a continuation of the Lazurite team's MIT-licensed library. The NeoForge port used Physics Toys as a reference for server hooks and native packaging. [MIT license](LICENSE) · [Libbulletjme and Bullet notices](src/main/resources/META-INF/LICENSE-Libbulletjme.txt) · [Physics Toys port](https://github.com/Patbox/PhysicsToys/pull/4)

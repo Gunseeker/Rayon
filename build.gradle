@@ -4,6 +4,8 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.150'
 }
 
+apply from: 'gradle/artifact-provenance.gradle'
+
 group = 'dev.lazurite'
 version = mod_version
 
@@ -82,8 +84,17 @@ tasks.named('processResources', ProcessResources) {
     }
 }
 
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
 tasks.named('jar', Jar) {
     from('LICENSE') { into 'META-INF' }
+    inputs.files(providers.provider { rayonSourceFiles(projectDir) }).withPathSensitivity(PathSensitivity.RELATIVE)
+    doFirst {
+        manifest.attributes('Rayon-Source-SHA256': rayonSourceFingerprint(projectDir))
+    }
 }
 
 publishing {
