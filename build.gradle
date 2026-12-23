@@ -136,6 +136,12 @@ def installClientSmokeMod = tasks.register('installClientSmokeMod', Copy) {
     from tasks.named('jar')
     into layout.projectDirectory.dir('run/client-smoke/mods')
     doFirst { removeStaleRayonJars(destinationDir) }
+    doLast {
+        def options = layout.projectDirectory.file('run/client-smoke/options.txt').asFile
+        if (!options.exists()) {
+            options.text = 'onboardAccessibility:false' + System.lineSeparator()
+        }
+    }
 }
 tasks.named('runClientSmoke') {
     dependsOn prepareClientSmokeWorld, installClientSmokeMod
